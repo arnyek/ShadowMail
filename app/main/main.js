@@ -49,6 +49,7 @@ import { registerMailSchemes, handleMailProtocols, VIEW_SCHEME } from './protoco
 import { frameReaderKey } from './reader-keys.js'
 import { ContextMenus } from './context-menu.js'
 import { createImageActions } from './image-actions.js'
+import { createImageDecoder } from './image-decoder.js'
 import { registerContextMenuIpc } from './ipc/context-menu.js'
 import { randomUUID } from 'node:crypto'
 import { installNetGuard, createOnceAllow } from './net-guard.js'
@@ -272,8 +273,13 @@ function openFromMessage(url) {
 // own request; nothing else (no IPC, no page) can
 const onceAllow = createOnceAllow()
 
+// GIF / WebP / BMP / ICO to PNG for "Kép másolása", in a hidden window of its own (image-decoder.js); made on demand,
+// closed when idle and at once on lock and quit
+const imageDecoder = createImageDecoder({ BrowserWindow, session, nativeImage, log })
+
 // "Kép mentése…" / "Kép másolása" of the message's right-click menu (image-actions.js)
 const imageActions = createImageActions({
+  decoder: imageDecoder,
   dialog,
   clipboard,
   ClipboardItem,
@@ -352,6 +358,8 @@ function createWindow() {
   mainWindow.once('ready-to-show', () => mainWindow.show())
   mainWindow.on('closed', () => {
     mainWindow = null
+    // a hidden decoder window would otherwise keep 'window-all-closed' (and so the quit) from coming
+    imageDecoder.stop()
   })
   if (smoke) wc.once('did-finish-load', () => runSmoke().catch(err => finishSmoke({ error: String(err) })))
   mainWindow.loadFile(rendererIndex())
@@ -660,6 +668,7 @@ async function openSessionNow({ created = false } = {}) {
  * the sync stops, and the database closes once the sync has stopped (now: at once, when quitting).
  */
 function closeSession({ now = false } = {}) {
+  imageDecoder.stop() // no decoder window outlives the unlocked session
   if (!unlocked) return
   const closing = { db, syncManager, checkpointer, syncReader }
   checkpointer = null

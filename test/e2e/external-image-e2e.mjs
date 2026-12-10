@@ -5,7 +5,7 @@
 //   node test/e2e/external-image-e2e.mjs        (E2E_LANG=en: the same in English)
 //
 // A POP3 account with an HTML message whose images come from a local HTTP server that logs every request with its
-// headers (it also sets a cookie on its answers). Measured: before "Képek betöltése" no image item; after it "Kép
+// headers (it also sets a cookie on its answers, and the app's cookie store gets one for its host). Measured: before "Képek betöltése" no image item; after it "Kép
 // mentése…" only (no copy); saving PNG / JPEG / GIF = exactly one new request, without Cookie and Referer, the file =
 // the server's bytes with the real type's extension; the same URL fetched again by the main process afterwards is
 // blocked (net-guard.log); a redirect (to another host and to the same one) sends nothing to the target and saves
@@ -222,9 +222,17 @@ try {
   await frame.locator('#txt').waitFor()
   check('"Képek betöltése": the images loaded once', hits('logo.png') >= 1 && hits('foto.jpg') === 1, `${hits('logo.png')} ${hits('foto.jpg')}`)
 
+  // a cookie for the image host in the app's own store, so that "no Cookie" below is a real test and not only the
+  // absence of one (the server's set-cookie on an image answer may not be kept)
+  const cookies = await app.evaluate(async ({ session }, url) => {
+    await session.defaultSession.cookies.set({ url, name: 'sid', value: 'tarolt' })
+    return (await session.defaultSession.cookies.get({ url })).map(c => `${c.name}=${c.value}`)
+  }, `http://${HOST}/`)
+  check('control: the store holds a cookie for the image host', cookies.includes('sid=tarolt'), JSON.stringify(cookies))
+
   // 1. PNG from the menu on screen: one new request, no Cookie, no Referer; the file = the server's bytes
   m = await rightClick('logo.png')
-  check('after "Képek betöltése": save only, no copy', items(m) === '["saveImage","selectAll"]', items(m))
+  check('after "Képek betöltése": save and copy', items(m) === '["saveImage","copyImage","selectAll"]', items(m))
   check('the notice to the page carries no URL', m && !/127\.0\.0\.1|kepek|http/.test(JSON.stringify(m)), JSON.stringify(m))
   const shown = await page.locator('.reader-context-menu [role="menuitem"]').allTextContents()
   check('on screen, in the language', shown[0] === t.readerContextMenu.saveImage, JSON.stringify(shown))
@@ -309,7 +317,30 @@ try {
   const firstDone = await first
   check('a second save while one runs: busy, one request', second.error === 'busy' && firstDone.ok === true && hits('lassu.png') === slowBefore + 1, `${JSON.stringify(second)} ${hits('lassu.png') - slowBefore}`)
 
-  // 7. the old menu after another message was opened: nothing sent
+  // 7. copy: one download each, the image on the clipboard (PNG / JPEG here, GIF by the decoder window); a redirect:
+  // the target gets nothing, the clipboard keeps its text
+  const setText = s => app.evaluate(({ clipboard }, x) => clipboard.writeText(x), s)
+  const clipSize = () =>
+    app.evaluate(async ({ clipboard, nativeImage }) => {
+      const items = await clipboard.read()
+      const it = items.find(i => i.types.includes('image/png'))
+      return it ? nativeImage.createFromBuffer(Buffer.from(await (await it.getType('image/png')).arrayBuffer())).getSize() : null
+    })
+  for (const [name, w, h] of [['logo.png', 40, 30], ['foto.jpg', 48, 32], ['mozgo.gif', 1, 1]]) {
+    await setText('elotte')
+    const n = hits(name)
+    const from = log.length
+    const r = await choose((await rightClick(name)).token, 'copyImage')
+    const size = await clipSize()
+    const fresh = log.slice(from)
+    check(`copy ${name}: one new request, no Cookie / Referer, a ${w} x ${h} PNG on the clipboard`, r.ok && hits(name) === n + 1 && fresh.length === 1 && fresh[0].cookie === null && fresh[0].referer === null && size && size.width === w && size.height === h, `${JSON.stringify(r)} ${hits(name) - n} ${JSON.stringify(size)}`)
+  }
+  await setText('elotte')
+  const tBefore = targetHits
+  const rr = await choose((await rightClick('mashova.png')).token, 'copyImage')
+  check('copy a redirect: "redirect", the target gets nothing, the clipboard keeps its text', rr.error === 'redirect' && targetHits === tBefore && (await app.evaluate(({ clipboard }) => clipboard.readText())) === 'elotte', JSON.stringify(rr))
+
+  // 8. the old menu after another message was opened: nothing sent
   m = await rightClick('logo.png')
   await closeMenu()
   await page.getByRole('button', { name: t.backToList, exact: true }).click()

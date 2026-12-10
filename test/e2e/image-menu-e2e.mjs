@@ -220,7 +220,7 @@ try {
   m = await rightClick('#ext')
   check('an external image before "Képek betöltése": no image item', items(m) === '["selectAll"]', items(m))
   m = await rightClick('#cidgif')
-  check('an embedded GIF: save only (no copy from its bytes here)', items(m) === '["saveImage","selectAll"]', items(m))
+  check('an embedded GIF: save and copy (its copy: image-decode-e2e)', items(m) === '["saveImage","copyImage","selectAll"]', items(m))
   m = await rightClick('#broken')
   check('a PNG that does not decode: save only', items(m) === '["saveImage","selectAll"]', items(m))
   m = await rightClick('#txt')
@@ -318,8 +318,7 @@ try {
   const loadedHits = hits
   check('"Képek betöltése": the external image loaded', loadedHits >= 1, String(loadedHits))
   m = await rightClick('#ext')
-  check('a loaded external image: save only', items(m) === '["saveImage","selectAll"]', items(m))
-  check('a loaded external image: copy is not offered', (await choose(m.token, 'copyImage')).error === 'not_offered')
+  check('a loaded external image: save and copy (each a download: external-image-e2e)', items(m) === '["saveImage","copyImage","selectAll"]', items(m))
   await sleep(500)
   check('the menu on the external image: no request to its server', hits === loadedHits, `${loadedHits} -> ${hits}`)
 } catch (err) {

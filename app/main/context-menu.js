@@ -141,7 +141,7 @@ export class ContextMenus {
       // again from the kept parameters: a cid: image only while its message is still the open one, an external one only
       // while its host's images are on
       const img = this.#image(m)
-      if (!img || (item === 'copyImage' && img.source === 'web')) {
+      if (!img) {
         this.log('context menu: the image is no longer there, nothing done')
         return Promise.resolve({ ok: false, error: 'gone' })
       }
@@ -151,7 +151,10 @@ export class ContextMenus {
           return { ok: false, error: r === 'busy' || DOWNLOAD_ERRORS.includes(r) ? r : 'save_failed' }
         })
       }
-      return Promise.resolve(this.act.copyImage(img)).then(r => (r === 'copied' ? { ok: true } : { ok: false, error: 'copy_failed' }))
+      return Promise.resolve(this.act.copyImage(img)).then(r => {
+        if (r === 'copied') return { ok: true }
+        return { ok: false, error: r === 'busy' || DOWNLOAD_ERRORS.includes(r) ? r : 'copy_failed' }
+      })
     }
     return { ok: true }
   }

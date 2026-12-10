@@ -57,8 +57,54 @@ function isIco(buf) {
   return size > 0 && offset >= dirEnd && offset + size <= buf.length
 }
 
-/** { width, height } of a PNG or a JPEG from its header (no decoding), else null. Bounded: one pass over the markers. */
+/** { width, height } of one icon entry from its OWN data (an embedded PNG's IHDR, or a DIB: height counts twice). */
+function icoEntrySize(buf, offset, size) {
+  const part = buf.subarray(offset, offset + size)
+  if (imageKindOf(part) === 'png') return imageSizeOf(part, 'png')
+  if (part.length >= 12) {
+    const info = part.readUInt32LE(0)
+    if (info === 12) return { width: part.readUInt16LE(4), height: Math.floor(part.readUInt16LE(6) / 2) }
+    if (BMP_INFO_SIZES.has(info)) return { width: Math.abs(part.readInt32LE(4)), height: Math.floor(Math.abs(part.readInt32LE(8)) / 2) }
+  }
+  return null
+}
+
+/**
+ * { width, height } from the header (no decoding), else null. PNG IHDR, JPEG SOF (one pass over the markers), GIF the
+ * logical screen, WebP VP8 / VP8L / VP8X, BMP the DIB header (a negative height is top-down), ICO the largest entry (public-check: allow card-code WebP chunk names)
+ * by its OWN data (measured: Chromium shows the largest; the directory's bytes could claim a small size for a big one).
+ */
 export function imageSizeOf(buf, kind) {
+  if (kind === 'gif') return buf.length >= 10 ? { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) } : null
+  if (kind === 'webp') {
+    if (buf.length < 30) return null
+    const fourcc = buf.toString('latin1', 12, 16)
+    if (fourcc === 'VP8 ' && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
+      return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff }
+    }
+    if (fourcc === 'VP8L' && buf[20] === 0x2f) {
+      const b = buf.readUInt32LE(21)
+      return { width: (b & 0x3fff) + 1, height: ((b >>> 14) & 0x3fff) + 1 }
+    }
+    if (fourcc === 'VP8X') return { width: buf.readUIntLE(24, 3) + 1, height: buf.readUIntLE(27, 3) + 1 }
+    return null
+  }
+  if (kind === 'bmp') {
+    if (buf.length < 26) return null
+    if (buf.readUInt32LE(14) === 12) return { width: buf.readUInt16LE(18), height: buf.readUInt16LE(20) }
+    return { width: Math.abs(buf.readInt32LE(18)), height: Math.abs(buf.readInt32LE(22)) }
+  }
+  if (kind === 'ico') {
+    const count = buf.length >= 6 ? buf.readUInt16LE(4) : 0
+    let best = null
+    for (let i = 0; i < count && 6 + 16 * (i + 1) <= buf.length; i++) {
+      const at = 6 + 16 * i
+      const one = icoEntrySize(buf, buf.readUInt32LE(at + 12), buf.readUInt32LE(at + 8))
+      if (!one) return null // an entry we cannot size: no copy
+      if (!best || one.width * one.height > best.width * best.height) best = one
+    }
+    return best
+  }
   if (kind === 'png') {
     if (buf.length < 24 || buf.toString('latin1', 12, 16) !== 'IHDR') return null
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
@@ -179,22 +225,29 @@ export function resolveImage(params, { cidImage, webAllowed = () => false }) {
 }
 
 /**
- * Whether the main process may decode the image for "Kép másolása": a PNG or JPEG of the message's own whose header
- * gives a size of at most COPY_MAX_PIXELS (no decoding bomb on the main thread). Any other type, an external image, a
- * header without a size: no.
+ * Whether "Kép másolása" may decode the image's bytes: its header gives a size of at most COPY_MAX_PIXELS (no decoding
+ * bomb, neither in the main process nor in the decoder window). A header without a size, or an image without bytes
+ * (an external one before its download): no.
  */
 export function copyable(img) {
-  if (!img || img.source === 'web' || (img.kind !== 'png' && img.kind !== 'jpeg')) return false
+  if (!img || !Buffer.isBuffer(img.bytes) || !KINDS[img.kind]) return false
   const size = imageSizeOf(img.bytes, img.kind)
   return Boolean(size && size.width && size.height && size.width * size.height <= COPY_MAX_PIXELS)
 }
 
+/** PNG and JPEG are decoded by the main process itself (nativeImage); the others by the decoder window. */
+export function decodedHere(kind) {
+  return kind === 'png' || kind === 'jpeg'
+}
+
 /**
- * The menu items for a resolved image: its own bytes -> save, and copy when copyable and decodes(bytes) (the main
- * process's decoder gives a picture); a loaded external one -> save only (a download; its copy is not decided).
+ * The menu items for a resolved image: its own bytes -> save, and copy when copyable (a PNG / JPEG only if decodes(bytes):
+ * the main process's decoder gives a picture; the other types are not decoded before the choice); a loaded external
+ * one -> save and copy (each a download on the choice).
  */
 export function imageItems(img, decodes = () => false) {
   if (!img) return []
-  if (img.source === 'web') return ['saveImage']
-  return copyable(img) && decodes(img.bytes) ? ['saveImage', 'copyImage'] : ['saveImage']
+  if (img.source === 'web') return ['saveImage', 'copyImage']
+  if (!copyable(img)) return ['saveImage']
+  return !decodedHere(img.kind) || decodes(img.bytes) ? ['saveImage', 'copyImage'] : ['saveImage']
 }

@@ -106,7 +106,7 @@ test('the size from the header: PNG IHDR, JPEG SOF (past APPn and fill bytes); n
   assert.equal(imageSizeOf(Buffer.from([0xff, 0xd8, 0xff, 0xda, 0, 2]), 'jpeg'), null, 'the scan before any frame header')
   assert.equal(imageSizeOf(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 1]), 'jpeg'), null, 'a length under 2')
   assert.equal(imageSizeOf(png(2, 2).subarray(0, 20), 'png'), null)
-  assert.equal(imageSizeOf(GIF, 'gif'), null)
+  assert.deepEqual(imageSizeOf(GIF, 'gif'), { width: 2, height: 2 }, 'GIF: the logical screen')
 })
 
 test('a data: URL strictly: the five image types in base64 only; SVG, HTML, not base64, broken or too big: none', () => {
@@ -168,8 +168,8 @@ test('resolveImage: an embedded part only of the open message, a data: image, an
   assert.deepEqual(imageItems(img, decodes), ['saveImage', 'copyImage'])
   assert.deepEqual(imageItems(img, () => false), ['saveImage'], 'the decoder gives no picture: save only')
   assert.deepEqual(imageItems(img), ['saveImage'], 'no decoder given: save only')
-  assert.deepEqual(imageItems({ source: 'cid', kind: 'gif', bytes: GIF }, decodes), ['saveImage'], 'GIF: save only (the main process does not decode it)')
-  assert.deepEqual(imageItems({ source: 'web', url: 'https://img.example.com/a.png' }, decodes), ['saveImage'], 'a loaded external image: save only')
+  assert.deepEqual(imageItems({ source: 'cid', kind: 'gif', bytes: GIF }, () => false), ['saveImage', 'copyImage'], 'GIF: copy by the decoder window, not decoded before the choice')
+  assert.deepEqual(imageItems({ source: 'web', url: 'https://img.example.com/a.png' }, decodes), ['saveImage', 'copyImage'], 'a loaded external image: save and copy (each a download)')
   assert.deepEqual(imageItems(null, decodes), [])
 })
 
@@ -185,13 +185,13 @@ test('the offered file name: the real type\'s extension, the part name safe, the
   assert.equal(imageFileName('x\u202egnp.exe', 'png', 'kep'), 'x_gnp.png', 'no right-to-left override')
 })
 
-test('copyable: a PNG / JPEG of the message\'s own up to COPY_MAX_PIXELS from the header; nothing else', () => {
+test('copyable: any image of the message\'s own whose header gives a size up to COPY_MAX_PIXELS; nothing else', () => {
   assert.equal(copyable({ source: 'cid', kind: 'png', bytes: png(4, 4) }), true)
   assert.equal(copyable({ source: 'data', kind: 'jpeg', bytes: jpeg(800, 600) }), true)
-  assert.equal(copyable({ source: 'cid', kind: 'gif', bytes: GIF }), false)
-  assert.equal(copyable({ source: 'cid', kind: 'webp', bytes: WEBP }), false)
-  assert.equal(copyable({ source: 'cid', kind: 'bmp', bytes: BMP }), false)
-  assert.equal(copyable({ source: 'cid', kind: 'ico', bytes: ICO }), false)
+  assert.equal(copyable({ source: 'cid', kind: 'gif', bytes: GIF }), true, 'GIF: a 2 x 2 logical screen')
+  assert.equal(copyable({ source: 'cid', kind: 'webp', bytes: WEBP }), false, 'a VP8 chunk without its start code: no size')
+  assert.equal(copyable({ source: 'cid', kind: 'bmp', bytes: BMP }), false, 'a BMP of width 0')
+  assert.equal(copyable({ source: 'cid', kind: 'ico', bytes: ICO }), true, 'an icon whose one image is a 16 x 16 PNG')
   assert.equal(copyable({ source: 'web' }), false)
   assert.equal(copyable(null), false)
   assert.equal(copyable({ source: 'cid', kind: 'png', bytes: png(1, 1, { claimW: 10000, claimH: 5001 }) }), false, 'over 50 megapixels')
@@ -230,9 +230,9 @@ test('the items: image items after the link items, before copy / select all; no 
   assert.deepEqual(m.open({ mediaType: 'image', srcURL: 'cid-img://m7/kep1%40x', selectionText: '' }, at).items, ['saveImage', 'copyImage', 'selectAll'])
   assert.deepEqual(m.open({ mediaType: 'image', srcURL: 'cid-img://m7/kep1%40x', linkURL: 'https://x.example/', selectionText: '' }, at).items, ['copyLink', 'openLink', 'saveImage', 'copyImage'])
   assert.deepEqual(m.open({ mediaType: 'image', srcURL: 'cid-img://m7/kep1%40x', selectionText: 'szöveg' }, at).items, ['saveImage', 'copyImage', 'copy'])
-  // GIF and an over-the-cap PNG: save only, and the decoder is not even asked
+  // GIF: copy by the decoder window on the choice; an over-the-cap PNG: save only; the main decoder asked for neither
   done.length = 0
-  assert.deepEqual(m.open({ mediaType: 'image', srcURL: 'cid-img://m7/anim%40x', selectionText: '' }, at).items, ['saveImage', 'selectAll'])
+  assert.deepEqual(m.open({ mediaType: 'image', srcURL: 'cid-img://m7/anim%40x', selectionText: '' }, at).items, ['saveImage', 'copyImage', 'selectAll'])
   assert.deepEqual(m.open({ mediaType: 'image', srcURL: 'cid-img://m7/big%40x', selectionText: '' }, at).items, ['saveImage', 'selectAll'])
   assert.ok(!done.some(d => d[0] === 'decodes'), 'no decoding for a GIF or over 50 megapixels')
   // an external image without "Képek betöltése" for its host: no image item (the allowed one: test/external-image.test.js)
@@ -346,7 +346,9 @@ test('copy: only a PNG / JPEG decoded here, a PNG written; never a clear; anythi
   assert.equal(calls.at(-1)[1], 'image copied (png)')
   ;({ deps, calls } = fakes())
   assert.equal(await createImageActions(deps).copyImage({ source: 'data', kind: 'jpeg', bytes: jpeg(4, 4) }), 'copied')
-  for (const img of [{ source: 'cid', kind: 'gif', bytes: GIF }, { source: 'data', kind: 'webp', bytes: WEBP }, { source: 'web' }, { source: 'cid', kind: 'png', bytes: png(1, 1, { claimW: 20000, claimH: 20000 }) }]) {
+  // no decoder window given (this test's actions): a GIF fails; a WebP without a size and an over-the-cap PNG are no
+  // copy at all; never a clipboard call
+  for (const img of [{ source: 'cid', kind: 'gif', bytes: GIF }, { source: 'data', kind: 'webp', bytes: WEBP }, { source: 'cid', kind: 'png', bytes: png(1, 1, { claimW: 20000, claimH: 20000 }) }]) {
     ;({ deps, calls } = fakes())
     assert.equal(await createImageActions(deps).copyImage(img), 'failed', img.kind || img.source)
     assert.deepEqual(calls.filter(c => c[0] !== 'log'), [], 'no decoding, no clipboard call at all')

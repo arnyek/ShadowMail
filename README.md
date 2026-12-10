@@ -258,6 +258,25 @@ color, order and delete labels.
   has no Message-ID and no Date header, a copy downloaded again does not show its label.
 - Claude (MCP) can put existing labels on and take them off; only you can make, rename and delete them.
 
+### New in 0.25.0, known limits
+
+- **Copy image on every image type:** the right-click menu's **Copy image** is there on GIF, WebP, BMP and ICO
+  images too (the image goes to the clipboard as a PNG; the first frame of an animated GIF, the largest size of an
+  ICO; no copy on an image of more than 50 megapixels). The program converts these in a hidden window without network
+  access.
+- **Copy an external image:** an external image shown after **Load images** has **Copy image** next to **Save
+  image…**: for it the program downloads the image once more from the sender's server (the server sees this second
+  request too), without cookies or referrer, follows no redirect and takes at most 20 MB; if the server sends no
+  image, nothing is copied and the clipboard keeps what it had.
+
+Known limits of this release:
+
+- Not measured on Windows: pasting an image copied from a GIF or WebP into another program, and whether the hidden
+  converting window flashes up.
+- On an animated GIF it was not measured that the first frame really goes to the clipboard.
+- When you copy another such image while a GIF, WebP, BMP or ICO image is being copied, the second one says "The
+  image could not be copied to the clipboard." instead of saying that a copy is already in progress.
+
 ### New in 0.24.0, known limits
 
 - **Find in the message:** **Ctrl+F**, or "Find in message" in the **More** menu: the find bar opens below the

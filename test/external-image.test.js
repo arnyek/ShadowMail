@@ -167,17 +167,17 @@ function menus({ allowed = new Set(['img.example.com']), save = 'saved' } = {}) 
   return { m, done, hosts }
 }
 
-test('the menu: "Kép mentése…" on an external image only while its host is allowed, again when chosen', async () => {
+test('the menu: "Kép mentése…" and "Kép másolása" on an external image only while its host is allowed, again when chosen', async () => {
   const at = { frameUrl: FRAME, isMainFrame: false }
   const ext = { mediaType: 'image', srcURL: URL1, selectionText: '' }
   let { m, done, hosts } = menus()
   let sent = m.open(ext, at)
-  assert.deepEqual(sent.items, ['saveImage', 'selectAll'], 'save only, no copy')
+  assert.deepEqual(sent.items, ['saveImage', 'copyImage', 'selectAll'], 'save and copy')
   assert.ok(!JSON.stringify(sent).includes('example'), 'no URL to the page')
   assert.deepEqual(await m.choose(sent.token, 'saveImage'), { ok: true })
   assert.deepEqual(done, [['saveImage', 'web', URL1]])
   // in a link: the link items first
-  assert.deepEqual(m.open({ ...ext, linkURL: 'https://x.example/' }, at).items, ['copyLink', 'openLink', 'saveImage'])
+  assert.deepEqual(m.open({ ...ext, linkURL: 'https://x.example/' }, at).items, ['copyLink', 'openLink', 'saveImage', 'copyImage'])
   // before "Képek betöltése" (mediaType none) and for another host: nothing
   assert.deepEqual(m.open({ mediaType: 'none', srcURL: '', selectionText: '' }, at).items, ['selectAll'])
   assert.deepEqual(m.open({ ...ext, srcURL: 'https://other.example.com/a.png' }, at).items, ['selectAll'])
@@ -195,7 +195,7 @@ test('the menu: "Kép mentése…" on an external image only while its host is a
   }
   ;({ m } = menus())
   sent = m.open(ext, at)
-  assert.deepEqual(m.choose(sent.token, 'copyImage'), { ok: false, error: 'not_offered' })
+  assert.deepEqual(await m.choose(sent.token, 'copyImage'), { ok: true }, 'copy: a download too, on the choice')
 })
 
 function actions({ result = { ok: true, bytes: PNG, kind: 'png' }, canceled = false, gate = null } = {}) {

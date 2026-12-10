@@ -253,6 +253,24 @@ színezhetsz, rendezhetsz és törölhetsz címkét.
   Message-ID és Date fejléce, egy újra letöltött példányán a címke nem látszik.
 - Claude (MCP) felteheti és leveheti a meglévő címkéket; létrehozni, átnevezni és törölni csak te tudsz.
 
+### Újdonságok a 0.25.0-ban, ismert korlátok
+
+- **Kép másolása minden képtípuson:** a jobb klikk menü **Kép másolása** pontja a GIF-, WebP-, BMP- és ICO-képen is
+  megvan (a kép PNG-ként kerül a vágólapra; mozgó GIF-nél az első képkocka, ICO-nál a legnagyobb méret; 50
+  megapixelnél nagyobb képen nincs másolás). A program ezeket egy rejtett, hálózat nélküli ablakban alakítja át.
+- **Külső kép másolása:** a **Képek betöltése** után megjelenő külső képen a **Kép mentése…** mellett **Kép
+  másolása** is van: a program ehhez a képet még egyszer letölti a küldő szerveréről (a szerver ezt a második kérést
+  is látja), süti és hivatkozó nélkül, átirányítást nem követ, és legfeljebb 20 MB-ot fogad el; ha a szerver nem
+  képet küld, nem másol semmit, a vágólap tartalma marad.
+
+A kiadás ismert korlátai:
+
+- Windowson nem mértük: a GIF- és WebP-képből másolt kép beillesztését más programba, és azt, hogy a rejtett
+  átalakító ablak felvillan-e.
+- Mozgó GIF-en nem mértük, hogy valóban az első képkocka kerül-e a vágólapra.
+- Ha egy GIF-, WebP-, BMP- vagy ICO-kép másolása közben egy másik ilyen képet is másolsz, a második "A képet nem
+  sikerült a vágólapra másolni." jelzést adja, nem azt, hogy egy másolás már folyamatban van.
+
 ### Újdonságok a 0.24.0-ban, ismert korlátok
 
 - **Keresés a levélben:** **Ctrl+F**, vagy a **További** menü "Keresés a levélben" pontja: a keresősáv az olvasó
