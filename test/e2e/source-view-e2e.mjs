@@ -9,9 +9,11 @@
 // Measures: HTML, image and link in the source -> no img/script/a/iframe in the Modal, the net-guard log empty; a U+202E
 // in the subject -> the "⟨U+202E⟩" mark is shown, the raw character is not; a 3 MB message -> the Banner with its real
 // size, and how long the Original tab took (must be under 2 s); the summary of a pass / fail / missing authentication
-// triple (signs and text); saving from the menu and from the Modal gives the whole message byte for byte; the message
-// is still unread afterwards (the IMAP server is unreachable here, so the reader's own \Seen fails too: the H1 unit test
-// measures the real IMAP path); the tabs with the arrow keys; Esc closes and the focus goes back to More; Ctrl+C copies.
+// triple (signs and text); saving from the menu and from the Modal gives the whole message byte for byte; the source
+// view and both saves leave the flags as the open left them (an unread message is read here at once and its \Seen waits
+// in pending_seen for the server, unreachable here: the row is still there after the app closed; the STORE itself is
+// measured in test/background-seen.test.js); the tabs with the arrow keys; Esc closes and the focus goes back to More;
+// Ctrl+C copies.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,6 +21,7 @@ import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { t, locale, seedLanguage } from './lang.mjs'
+import { openVaultedDatabase } from '../../core/vault/vaulted-db.js'
 
 const require = createRequire(import.meta.url)
 const { _electron } = require(process.env.PW || 'playwright-core')
@@ -76,6 +79,7 @@ seedLanguage(dataDir)
 const idOf = file => seed.eml.find(e => e.file === file).id
 
 const consoleProblems = []
+let pendingFor = null // the opened message whose waiting \Seen is looked up in the database after the app closed
 const app = await _electron.launch({ executablePath: electronBin, args: [repo, '--ozone-platform=headless', '--disable-gpu'], cwd: repo, env: { ...process.env, SHADOWMAIL_DATA: dataDir } })
 try {
   await app.evaluate(({ dialog }, dir) => {
@@ -124,6 +128,13 @@ try {
   const hostileId = idOf('a-hostile.eml')
   const flagsBefore = await flagsOf(hostileId)
   await openSource('a-hostile.eml')
+  // the open marks it read here at once (its \Seen waits for the server); from here on nothing may change the flags
+  let flagsOpened = null
+  for (let i = 0; i < 50 && !/\\Seen/.test(flagsOpened || ''); i++) {
+    flagsOpened = await flagsOf(hostileId)
+    if (!/\\Seen/.test(flagsOpened || '')) await page.waitForTimeout(100)
+  }
+  check('unread before the open, read here once opened', flagsBefore !== null && !/\\Seen/.test(flagsBefore) && /\\Seen/.test(flagsOpened || ''), `${JSON.stringify(flagsBefore)} -> ${JSON.stringify(flagsOpened)}`)
   check('the menu "Fejlécek" opens the Modal on the Fejlécek tab', (await modal.locator('[role=tab][aria-selected=true]').getAttribute('data-tab')) === 'headers')
   await modal.getByRole('tab', { name: t.source.tabs.original, exact: true }).click()
   const original = await modal.locator('pre.source-original').innerText()
@@ -172,7 +183,8 @@ try {
   await modal.getByRole('button', { name: t.close, exact: true }).last().click()
   await modal.waitFor({ state: 'detached' })
   const flagsAfter = await flagsOf(hostileId)
-  check('the message is still unread after the source view and both saves', flagsBefore !== null && !/\\Seen/.test(flagsBefore) && !/\\Seen/.test(flagsAfter), `${JSON.stringify(flagsBefore)} -> ${JSON.stringify(flagsAfter)}`)
+  check('the source view and both saves leave the flags as the open left them', flagsAfter === flagsOpened, `${JSON.stringify(flagsOpened)} -> ${JSON.stringify(flagsAfter)}`)
+  pendingFor = hostileId
 
   // 3. U+202E in the subject
   await openSource('b-rtl.eml')
@@ -275,6 +287,15 @@ try {
   check('the run', false, err.stack)
 } finally {
   await app.close().catch(() => {})
+  // the waiting \Seen of the opened message: its pending_seen row is still there (the server is unreachable)
+  try {
+    const { db } = await openVaultedDatabase(dataDir, seed.master)
+    const rows = pendingFor === null ? 0 : db.prepare('SELECT count(*) AS n FROM pending_seen WHERE message_id = ?').get(pendingFor).n
+    db.close()
+    check('the opened message\'s \\Seen still waits in pending_seen after the app closed', rows === 1, `${rows} row(s)`)
+  } catch (err) {
+    check('the pending_seen look-up', false, err.stack)
+  }
   fs.rmSync(work, { recursive: true, force: true })
 }
 const ok = results.filter(Boolean).length

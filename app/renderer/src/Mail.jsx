@@ -1654,6 +1654,8 @@ export function Mail({ collapsed = false, readerPane = 'none', searchSlot = null
    */
   const readerKeyRef = useRef(null)
   readerKeyRef.current = key => {
+    // only the four keys above are the list's (the reader takes 'find' itself)
+    if (key !== 'up' && key !== 'down' && key !== 'delete' && key !== 'archive') return false
     const k = keyState.current
     if (key === 'up' || key === 'down') {
       if (!k.openId) return false
@@ -1893,6 +1895,7 @@ export function Mail({ collapsed = false, readerPane = 'none', searchSlot = null
             onLabel={runLabel}
             onLabelPick={id => openPicker([id], 'reader')}
             onDragOut={dragOut.start}
+            onNotice={setActionNotice}
           />
           </div>
         </div>

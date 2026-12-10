@@ -676,10 +676,33 @@ readerContextMenu.copyLink;Link másolása;Copy link
 readerContextMenu.openLink;Megnyitás böngészőben;Open in browser
 readerContextMenu.copyAddress;E-mail cím másolása;Copy email address
 readerContextMenu.newMail;Új levél ide;New message to this address
+readerContextMenu.saveImage;Kép mentése…;Save image…
+readerContextMenu.copyImage;Kép másolása;Copy image
 readerContextMenu.copy;Másolás;Copy
 readerContextMenu.selectAll;Az összes kijelölése;Select all
+imageFileFallback;kep;image
+imageMenuFailed.gone;A kép már nem érhető el.;The image is no longer available.
+imageMenuFailed.save_failed;A képet nem sikerült menteni.;The image could not be saved.
+imageMenuFailed.copy_failed;A képet nem sikerült a vágólapra másolni.;The image could not be copied to the clipboard.
+imageMenuFailed.busy;Egy kép mentése már folyamatban van.;An image is already being saved.
+imageMenuFailed.redirect;"A kép szervere máshová irányított, a képet nem mentettem.";"The image server redirected elsewhere; the image was not saved."
+imageMenuFailed.http_status;"A kép szervere hibát adott, a képet nem mentettem.";"The image server returned an error; the image was not saved."
+imageMenuFailed.too_large;"A kép 20 MB-nál nagyobb, nem mentettem.";"The image is larger than 20 MB; it was not saved."
+imageMenuFailed.timeout;"A kép szervere nem válaszolt időben, a képet nem mentettem.";"The image server did not answer in time; the image was not saved."
+imageMenuFailed.not_image;"A szerver nem képet küldött, nem mentettem.";"The server did not send an image; nothing was saved."
+imageMenuFailed.network;A képet nem sikerült letölteni.;The image could not be downloaded.
 readerContextMenuLabel;Műveletek a levélben;Actions in the message
 readerMore;További;More
+find.open;Keresés a levélben (Ctrl+F);Find in message (Ctrl+F)
+find.label;Keresés a levélben;Find in message
+find.placeholder;Keresés a levélben;Find in message
+find.clear;Keresés törlése;Clear the search
+find.prev;Előző találat (Shift+Enter);Previous match (Shift+Enter)
+find.next;Következő találat (Enter);Next match (Enter)
+find.close;Keresés bezárása (Esc);Close find (Esc)
+find.none;Nincs találat;No matches
+find.count (1);1 / 1;1 / 1
+find.count (2);1 / 2;1 / 2
 readerDetailsShow;Részletek megjelenítése;Show details
 repliedLine.on;"Válaszoltál: ";"You replied: "
 repliedLine.none;Megválaszoltad;You replied
@@ -733,8 +756,6 @@ readerPaneShort.right;olvasópanel jobbra;reading pane on the right
 readerPaneShort.bottom;olvasópanel alul;reading pane at the bottom
 readerPaneButton (1);Elrendezés: olvasópanel nélkül. Kattintásra: olvasópanel nélkül;Layout: no reading pane. Click for: no reading pane
 readerPaneButton (2);Elrendezés: olvasópanel nélkül. Kattintásra: olvasópanel nélkül;Layout: no reading pane. Click for: no reading pane
-readerSeenFailed (1);"A levelet nem sikerült olvasottnak jelölni a szerveren: megszakadt a kapcsolat, újrapróbálom…";"The message could not be marked as read on the server: the connection was lost; retrying…"
-readerSeenFailed (2);"A levelet nem sikerült olvasottnak jelölni a szerveren: megszakadt a kapcsolat, újrapróbálom…";"The message could not be marked as read on the server: the connection was lost; retrying…"
 readerErrors.not_found;Ez a levél már nincs meg (közben törölték vagy áthelyezték).;This message is no longer there (it was deleted or moved in the meantime).
 readerErrors.gone;Ez a levél már nincs meg a szerveren.;This message is no longer on the server.
 readerErrors.stale;A mappa megváltozott a szerveren. Frissítés után nyisd meg újra.;"The folder changed on the server. Refresh, then open it again."

@@ -13,7 +13,7 @@ import { sanitizeMail, MAX_LINKS } from './sanitize.js'
 import { Icon } from './Icon.jsx'
 import { folderIcon } from './folder-icons.js'
 import { formatFullDate, formatListDate } from './list-format.js'
-import { Avatar, Banner, Button, IconButton, Menu, MenuButton } from './ui/index.js'
+import { Avatar, Banner, Button, IconButton, Menu, MenuButton, SearchField } from './ui/index.js'
 import { SourceView } from './SourceView.jsx'
 import { readerText } from './control-marks.js'
 import { textBlocks } from '../../../core/mime/text-blocks.js'
@@ -23,9 +23,19 @@ import { archiveFor } from './reader-nav.js'
 import { linkTarget, linkTexts, matchFor } from './link-target.js'
 import { LabelChip } from './LabelChip.jsx'
 import { changedLabels } from './label-chips.js'
+import { FIND_DELAY_MS, findMatches, foldQuery, markDom, markRuns } from './find-marks.js'
 
 const api = window.shadowMail
 const dateTimeFmt = new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+
+// the find bar, closed
+const FIND_CLOSED = { open: false, text: '', query: '', current: 0 }
+// the last marking's time as the 'smf-mark' measure (only the last kept: one per query would pile up)
+function markTime() {
+  performance.clearMeasures('smf-mark')
+  performance.measure('smf-mark', 'smf-mark-start')
+  performance.clearMarks('smf-mark-start')
+}
 
 const fmtAddr = a => (a.name ? `${a.name} <${a.address}>` : a.address)
 const hasFlag = (flags, flag) => (flags || '').split(' ').includes(flag)
@@ -285,7 +295,7 @@ function RepliedLine({ message, onOpen }) {
   )
 }
 
-export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLoaded = null, accounts = [], flagEvent = null, labelList = [], labelEvent = null, onLabel = null, onLabelPick = null, onDragOut = null }) {
+export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLoaded = null, accounts = [], flagEvent = null, labelList = [], labelEvent = null, onLabel = null, onLabelPick = null, onDragOut = null, onNotice = null }) {
   const [message, setMessage] = useState(null)
   const [labels, setLabels] = useState([]) // the open message's label ids (mail:open, then the changes)
   const [error, setError] = useState(null)
@@ -298,6 +308,17 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
   const [sourceTab, setSourceTab] = useState(null) // null | 'headers' | 'original': the source view is open
   const [flags, setFlags] = useState('')
   const [hovered, setHovered] = useState(null) // the link-target bar: { info, place } or null
+  // find in the message: text = the field, query = what is marked (the text FIND_DELAY_MS after the last key; '' = none)
+  const [find, setFind] = useState(FIND_CLOSED)
+  const [findFocus, setFindFocus] = useState(0) // bumped to focus (and select) the field again
+  const [viewHtml, setViewHtml] = useState(null) // the sanitized body: { id, html }
+  const [htmlFound, setHtmlFound] = useState(null) // the HTML body's marks: { query, count, capped }
+  // after the bar closed on an HTML match: { id, query, at } (the frame stays at that match, its marks unstyled)
+  const [findSpot, setFindSpot] = useState(null)
+  const frameSrcRef = useRef(null) // the frame's src as last drawn (kept while a new query's document is on its way)
+  const findTimer = useRef(null)
+  const findInputRef = useRef(null)
+  const findBackRef = useRef(null) // where the focus was when the bar opened
   const current = useRef(null)
   const linksRef = useRef(new Map()) // the shown message's links: linkKey(href) -> visible texts
   const frameRef = useRef(null)
@@ -318,6 +339,11 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
     setBlockedImages(0)
     setSourceTab(null)
     setHovered(null)
+    clearTimeout(findTimer.current)
+    setFind(FIND_CLOSED)
+    setViewHtml(null)
+    setHtmlFound(null)
+    setFindSpot(null)
     linksRef.current = new Map()
     loadedRef.current && loadedRef.current(null)
     if (!messageId) return
@@ -343,22 +369,48 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
     })
   }, [messageId])
 
-  // (re)build the frame's document whenever the message or the image permission changes
+  // the sanitized body, again whenever the message or the image permission changes
   useEffect(() => {
     if (!message || !message.html) return
     const { html, externalImages, links } = sanitizeMail(DOMPurify, message.html, { messageId: message.id, imagesAllowed })
     linksRef.current = linkTexts(links)
     linksRef.current.cut = links.length >= MAX_LINKS
     setBlockedImages(imagesAllowed ? 0 : externalImages)
+    setViewHtml({ id: message.id, html })
+  }, [message, imagesAllowed])
+
+  // (re)build the frame's document: the sanitized body, with the find query's matches marked on a copy of it (DOM
+  // calls only, the query is never markup); the frame's #smf-<n> then scrolls to the current one (no script there).
+  // After the bar closed on a match the marks stay without a style (class smf-off) and the URL keeps its #smf-<n>: the
+  // frame loads again at the same place, nothing highlighted. The message's own smf- ids and smf classes always go (also
+  // without a query: its own <mark class="smf"> would look like a match).
+  const findQuery = find.query
+  useEffect(() => {
+    if (!viewHtml) return
+    let html = viewHtml.html
+    let found = null
+    const spot = !findQuery && findSpot && findSpot.id === viewHtml.id ? findSpot : null
+    if (findQuery || spot || html.includes('smf')) {
+      performance.mark('smf-mark-start')
+      const doc = document.implementation.createHTMLDocument('')
+      doc.body.innerHTML = html
+      const marked = markDom(doc.body, findQuery || (spot ? spot.query : ''))
+      if (findQuery) found = { query: findQuery, ...marked }
+      else for (const m of doc.body.querySelectorAll('mark.smf')) m.className = 'smf-off'
+      html = doc.body.innerHTML
+      markTime()
+    }
     let live = true
-    api.mail.render(message.id, html).then(res => {
-      if (live && res.ok) setFrameUrl(res.url)
-      else if (live) setActionError(res.error)
+    api.mail.render(viewHtml.id, html).then(res => {
+      if (!live) return
+      if (!res.ok) return setActionError(res.error)
+      setFrameUrl(res.url)
+      setHtmlFound(found)
     })
     return () => {
       live = false
     }
-  }, [message, imagesAllowed])
+  }, [viewHtml, findQuery, findSpot])
 
   // the link-target bar: the main process reports the link under the mouse or the keyboard focus in any frame of the
   // window. Only the shown message's own links count (the sanitizer's list; all of them if the list was cut). The
@@ -444,7 +496,13 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
     }
     // "select all" in the frame acts on the focused frame: the focus goes back there first
     if (item === 'selectAll') backFromMenu(m)
-    api.contextMenuChoose(m.token, item)
+    const done = api.contextMenuChoose(m.token, item)
+    // a failed image save or copy is shown (the clipboard keeps what it had)
+    if (done && done.then) {
+      done.then(r => {
+        if (r && !r.ok && t.imageMenuFailed[r.error] && onNotice) onNotice(t.imageMenuFailed[r.error])
+      }, () => {})
+    }
   }
 
   // the star follows a change made on the list (or goes back when the change failed)
@@ -476,6 +534,122 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
   const plainBlocks = useMemo(() => (plain ? textBlocks(plain.text) : []), [plain])
   // the web and e-mail addresses of a plain-text body as links, cut to the drawn blocks (the text itself unchanged)
   const plainRuns = useMemo(() => (plain ? linkRuns(plainBlocks, linkify(plain.text)) : []), [plain, plainBlocks])
+  // the find query's matches in the plain body, cut to the drawn runs
+  const plainFound = useMemo(() => {
+    if (!plain || !findQuery) return null
+    performance.mark('smf-mark-start')
+    const { matches, capped } = findMatches(plain.text, findQuery)
+    const runs = markRuns(plainRuns, matches)
+    markTime()
+    return { query: findQuery, count: matches.length, capped, runs }
+  }, [plain, plainRuns, findQuery])
+  const shownRuns = plainFound ? plainFound.runs : plainRuns
+  // what the bar counts: the marks of the query now applied (null while the HTML body is still being marked)
+  const found = message && message.html ? (htmlFound && htmlFound.query === findQuery ? htmlFound : null) : plainFound
+  const findCount = found ? found.count : 0
+  const findAt = findCount ? Math.min(find.current, findCount - 1) : 0
+  const findNone = Boolean(find.query && found && !findCount)
+  // the frame's URL: #smf-<n> names the current match (or, the bar closed, the match it stays at); while a new query's
+  // document is on its way the old src stays (a src without the # would load the old document at its top first)
+  const spotAt = findSpot && viewHtml && findSpot.id === viewHtml.id ? findSpot.at : null
+  let frameSrc = frameUrl
+  if (findQuery && message && message.html && !found) frameSrc = frameSrcRef.current || frameUrl
+  else if (findCount) frameSrc = `${frameUrl}#smf-${findAt}`
+  else if (spotAt !== null) frameSrc = `${frameUrl}#smf-${spotAt}`
+  frameSrcRef.current = frameSrc
+
+  // the find bar: opened by Ctrl+F (the page, or the frame through the main process) and the More menu's item
+  // from the More menu the focus goes back to its button (the item is gone by then)
+  const openFind = (back = document.activeElement) => {
+    if (!find.open) findBackRef.current = back
+    setFind(f => (f.open ? f : { ...FIND_CLOSED, open: true }))
+    setFindFocus(n => n + 1)
+  }
+  const openFindRef = useRef(openFind)
+  openFindRef.current = openFind
+  const closeFind = (refocus = true) => {
+    clearTimeout(findTimer.current)
+    // an HTML body stays at the current match (see the frame's document above)
+    setFindSpot(viewHtml && findCount ? { id: viewHtml.id, query: findQuery, at: findAt } : null)
+    setFind(FIND_CLOSED)
+    if (!refocus) return
+    const back = findBackRef.current
+    findBackRef.current = null
+    if (back && back !== document.body && back.isConnected) back.focus()
+    else if (frameRef.current) frameRef.current.focus()
+    else if (document.activeElement && document.activeElement.blur) document.activeElement.blur()
+  }
+  const applyQuery = text => {
+    clearTimeout(findTimer.current)
+    setFindSpot(null)
+    setFind(f => ({ ...f, query: foldQuery(text) ? text : '', current: 0 }))
+  }
+  const typeQuery = text => {
+    setFind(f => ({ ...f, text }))
+    clearTimeout(findTimer.current)
+    findTimer.current = setTimeout(() => applyQuery(text), FIND_DELAY_MS)
+  }
+  const stepFind = dir => {
+    if (find.text !== find.query && (foldQuery(find.text) || find.query)) return applyQuery(find.text) // a pending query first
+    if (!findCount) return
+    setFind(f => ({ ...f, current: (findAt + dir + findCount) % findCount }))
+  }
+  // Enter / Shift+Enter in the field; Esc anywhere in the bar (handled here, so the mail view's own Esc does not run)
+  const onFindKey = e => {
+    if (e.key !== 'Enter' || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return
+    e.preventDefault()
+    stepFind(e.shiftKey ? -1 : 1)
+  }
+  const onFindBarKey = e => {
+    if (e.key !== 'Escape') return
+    e.preventDefault()
+    closeFind()
+  }
+  useEffect(() => () => clearTimeout(findTimer.current), [])
+  useEffect(() => {
+    const input = findInputRef.current
+    if (!find.open || !input) return
+    input.focus()
+    input.select()
+  }, [find.open, findFocus])
+  // the source view takes the screen: the bar closes (its marks with it)
+  useEffect(() => {
+    if (sourceTab) closeFind(false)
+  }, [sourceTab])
+  // the plain body: the current match scrolled into view
+  useEffect(() => {
+    if (!plainFound || !plainFound.count || !preRef.current) return
+    const el = preRef.current.querySelector('mark.smf-current')
+    if (el) el.scrollIntoView({ block: 'center' })
+  }, [plainFound, findAt])
+  // Ctrl+F (Cmd+F) while a message is shown, not in another field, dialog or menu; in the bar's own field it selects
+  // the query again. From the frame (no script there) the main process sends it as a reader key.
+  useEffect(() => {
+    if (!message) return
+    const onKey = e => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || (e.key || '').toLowerCase() !== 'f') return
+      const el = e.target
+      if (el === findInputRef.current) {
+        e.preventDefault()
+        el.select()
+        return
+      }
+      if (el && el.closest && (el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]') || el.closest('[role="dialog"], [role="alertdialog"], [role="menu"]'))) return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      e.preventDefault()
+      openFindRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    const off = api.onStatus(ev => {
+      if (!ev || ev.kind !== 'readerKey' || ev.key !== 'find') return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      openFindRef.current()
+    })
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      off()
+    }
+  }, [message])
   const account = message ? accounts.find(a => a.id === message.accountId) : null
   const moveTargets = useMemo(() => {
     if (!account || !message) return []
@@ -528,7 +702,10 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
   const sender = message.from[0] || { name: '', address: '' }
   const recipients = [...(message.to || []), ...(message.cc || [])]
   const toSummary = recipients.length ? t.readerToSummary(recipients.map(a => a.name || a.address).join(', ')) : t.readerNoRecipient
+  // find in the message: in More (a 360 px reader has no room for one more icon in the toolbar: measured, 21 px over)
   const moreItems = [
+    { key: 'find', label: t.find.open, icon: 'search', onSelect: () => openFind(document.querySelector('section.reader .reader-more > button')) },
+    { separator: true },
     { key: 'unread', label: t.actions.unread, icon: 'markUnread', onSelect: () => act('unread') },
     { key: 'thread', label: showThread ? t.readerThreadHide : t.readerThread, icon: 'list', onSelect: () => setShowThread(s => !s) },
     { separator: true },
@@ -573,9 +750,49 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
             />
           )}
           {onLabelPick && <IconButton icon="tag" className="reader-label-open" label={t.labels.button} onClick={() => onLabelPick(message.id)} />}
-          <MenuButton icon="more" label={t.readerMore} items={moreItems} align="end" />
+          <MenuButton icon="more" className="reader-more" label={t.readerMore} items={moreItems} align="end" />
         </div>
       </div>
+      {find.open && (
+        <div className="reader-find" role="search" aria-label={t.find.label} onKeyDown={onFindBarKey}>
+          <SearchField
+            ref={findInputRef}
+            className="reader-find-field"
+            label={t.find.label}
+            placeholder={t.find.placeholder}
+            clearLabel={t.find.clear}
+            value={find.text}
+            onChange={e => typeQuery(e.target.value)}
+            onClear={() => {
+              typeQuery('')
+              applyQuery('')
+              findInputRef.current && findInputRef.current.focus()
+            }}
+            onKeyDown={onFindKey}
+            spellCheck={false}
+            autoComplete="off"
+          />
+          {/* no match: "Nincs találat"; on a narrow bar (the field would shrink under 100 px) "0 / 0" shows, the words stay
+              for the screen reader and in the title */}
+          <span className="reader-find-count" role="status" title={findNone ? t.find.none : undefined}>
+            {findNone ? (
+              <>
+                <span className="reader-find-none">{t.find.none}</span>
+                <span className="reader-find-zero" aria-hidden="true">
+                  {t.find.count(0, 0, false)}
+                </span>
+              </>
+            ) : find.query && found ? (
+              t.find.count(findAt + 1, findCount, found.capped)
+            ) : (
+              ''
+            )}
+          </span>
+          <IconButton icon="chevronUp" className="reader-find-prev" label={t.find.prev} disabled={!findCount} onClick={() => stepFind(-1)} />
+          <IconButton icon="chevronDown" className="reader-find-next" label={t.find.next} disabled={!findCount} onClick={() => stepFind(1)} />
+          <IconButton icon="close" className="reader-find-close" label={t.find.close} onClick={() => closeFind()} />
+        </div>
+      )}
       <header className="reader-header">
         <div className="reader-subject-row">
           {/* the drag handle: only it starts a drag (the header text stays selectable); the list's own drag-out
@@ -651,7 +868,6 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
           </div>
         )}
       </header>
-      {message.seenError && <p className="hint pad warn">{t.readerSeenFailed(message.seenError)}</p>}
       {actionError && (
         <Banner kind="error" onClose={() => setActionError(null)} closeLabel={t.close}>
           {t.readerError(actionError)}
@@ -676,7 +892,7 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
               key={frameUrl}
               className="mail-frame"
               title={t.readerFrameTitle}
-              src={frameUrl}
+              src={frameSrc}
               sandbox="allow-popups allow-popups-to-escape-sandbox"
               referrerPolicy="no-referrer"
               ref={frameRef}
@@ -693,17 +909,26 @@ export function Reader({ messageId, onOpen, onBack = null, onAction = null, onLo
             onMouseOut={e => leavePlainLink(e.target, e.relatedTarget)}
             onBlur={e => leavePlainLink(e.target, e.relatedTarget)}
           >
-            {plainRuns.map((runs, i) => (
+            {shownRuns.map((runs, i) => (
               <span key={i} className="text-block">
-                {runs.map((r, j) =>
-                  r.href ? (
+                {runs.map((r, j) => {
+                  // a piece of a find match: marked (the current match's pieces also as current)
+                  const text =
+                    r.mark === undefined ? (
+                      r.text
+                    ) : (
+                      <mark key={j} className={r.mark === findAt ? 'smf smf-current' : 'smf'}>
+                        {r.text}
+                      </mark>
+                    )
+                  return r.href ? (
                     <a key={j} href={r.href} target="_blank" rel="noopener noreferrer">
-                      {r.text}
+                      {text}
                     </a>
                   ) : (
-                    r.text
-                  ),
-                )}
+                    text
+                  )
+                })}
               </span>
             ))}
             {plain.hidden > 0 && <span className="reader-text-cut">{`\n${t.readerTextCut(plain.hidden)}`}</span>}

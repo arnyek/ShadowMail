@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Electron main process. The data paths MUST be set before anything else touches Electron,
 // otherwise Chromium creates its folders under %APPDATA% / %LOCALAPPDATA%.
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, Notification, protocol, screen, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, screen, session, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -48,9 +48,11 @@ import { noRecent } from './dialog-options.js'
 import { registerMailSchemes, handleMailProtocols, VIEW_SCHEME } from './protocols.js'
 import { frameReaderKey } from './reader-keys.js'
 import { ContextMenus } from './context-menu.js'
+import { createImageActions } from './image-actions.js'
 import { registerContextMenuIpc } from './ipc/context-menu.js'
 import { randomUUID } from 'node:crypto'
-import { installNetGuard } from './net-guard.js'
+import { installNetGuard, createOnceAllow } from './net-guard.js'
+import { downloadImage } from './external-image.js'
 import { createRoutedIpc } from './routed-ipc.js'
 import { saveBeforeLock } from './lock.js'
 import { createClipboardGuard, settleWithin, windowsWrite } from './clipboard-guard.js'
@@ -183,6 +185,7 @@ function hardenSession() {
   installNetGuard({
     ses,
     allowedHosts: () => (reader ? reader.allowedImageHosts() : new Set()),
+    once: onceAllow,
     write: line => {
       try {
         fs.appendFileSync(path.join(paths.logs, 'net-guard.log'), `${line}\n`)
@@ -265,6 +268,25 @@ function openFromMessage(url) {
   }
 }
 
+// the net guard's one-shot list: only "Kép mentése…" on a loaded external image adds to it (below), right before its
+// own request; nothing else (no IPC, no page) can
+const onceAllow = createOnceAllow()
+
+// "Kép mentése…" / "Kép másolása" of the message's right-click menu (image-actions.js)
+const imageActions = createImageActions({
+  dialog,
+  clipboard,
+  ClipboardItem,
+  nativeImage,
+  getWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
+  fileFallback: () => t.imageFileFallback,
+  log,
+  download: url => {
+    onceAllow.add(url)
+    return downloadImage(url, { fetch: (u, init) => net.fetch(u, init) })
+  },
+})
+
 // the right-click menu of a message (context-menu.js); "Mindet kijelöl" in the message frame: the focused frame's
 // selectAll (the page gives the focus back to the frame before it asks)
 const contextMenus = new ContextMenus({
@@ -274,8 +296,16 @@ const contextMenus = new ContextMenus({
     selectAll: () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.selectAll()
     },
+    saveImage: img => imageActions.saveImage(img),
+    copyImage: img => imageActions.copyImage(img),
   },
   newToken: () => randomUUID(),
+  // an embedded image only of the open message (the reader's own check)
+  cidImage: (id, cid) => (reader ? reader.cidImage(id, cid) : null),
+  // an external image only while the open message's images of its host are on ("Képek betöltése")
+  webAllowed: host => Boolean(reader) && reader.allowedImageHosts().has(host),
+  // "Kép másolása" only where the decoder gives a picture (the header's size is checked before: message-image.js)
+  decodes: bytes => !nativeImage.createFromBuffer(bytes).isEmpty(),
   log,
 })
 
@@ -731,6 +761,8 @@ function buildServices(ipcMain) {
     sealed,
     withConnection: (accountId, fn) => sm.withConnection(accountId, fn),
     onChange: change => sm.notifyChange(change),
+    // \Seen of an opened message goes to the server in the background (app/main/seen-queue.js)
+    markSeenLater: (accountId, id, flags) => sm.markSeenLater(accountId, id, flags),
     log,
   })
   // the user's own steps unlock MCP test_account; the tools are built further down

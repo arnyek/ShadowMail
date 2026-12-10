@@ -21,12 +21,18 @@ import { BODY_STATE } from '../db/mail-index.js'
 import { BODY_TX, FLAG_TX, INSERT_TX, inSlices, tick } from '../db/write-slices.js'
 import { applyBodyLimit, bodyCutoff, withinBodyLimit } from '../db/body-limit.js'
 import { classifyError } from '../accounts/probe.js'
+import { errCode } from '../log-safe.js'
 import { FLAG_CHUNK, changedFlags, flagRanges, folderDiff, onServer as onServerRows } from './folder-diff.js'
 
 export { bodyCutoff, FLAG_CHUNK, flagRanges }
 const META_CHUNK = 200
 const BODY_CHUNK = 25
 export const BODY_FETCH_BYTES = 256 * 1024
+// a new message whose whole source came with the body fetch (its RFC822.SIZE, at most BODY_FETCH_BYTES) and that arrived
+// within this many days goes into data/store: opening it needs no download. A raised body_index_days re-queues older
+// rows; those stay out, so the store does not fill with them at once.
+export const SYNC_CACHE_DAYS = 30
+const DAY_MS = 86_400_000
 // The raw header fields a broken envelope is decoded from anew (raw 8-bit, not UTF-8: imapflow reads them as UTF-8 and
 // gives U+FFFD); content-type gives the charset (raw-headers.js).
 export const HEADER_REPAIR_FIELDS = Object.freeze(['subject', 'from', 'to', 'cc', 'content-type'])
@@ -111,7 +117,14 @@ export class Syncer {
     loopWatch = null,
     onRunEnd = null,
     syncReader = null,
+    seenGuard = null,
+    log = () => {},
   }) {
+    this.log = log // counts and codes only
+    this.cacheErrors = new Set() // the store write's error codes logged already: each once
+    // (folder, since) => Set of UIDs | null: opened messages whose \\Seen is on its way to the server (app/main/seen-queue.js);
+    // the flag check keeps their local \\Seen. since: performance.now() when the folder's flag answers began to be read
+    this.seenGuard = seenGuard
     // core/db/sync-read.js: the folder step's reads on a worker thread; null (or a request answered null): the main thread
     this.syncReader = syncReader
     // the run's diagnostic summary (app/main/sync-manager.js logs it): onRunEnd(summary) after every run, the main
@@ -153,6 +166,7 @@ export class Syncer {
     this.queued = null
     this.queuedPromise = null
     this.timer = null
+    this.startPending = false // start() asked a run that has not begun yet (its 0 ms timer is armed)
     this.started = false
     this.stopped = false
     this.failures = 0
@@ -200,6 +214,9 @@ export class Syncer {
   start() {
     this.started = true
     this.stopped = false
+    // a run asked now (the first, or the Refresh while another runs): a run ending before the 0 ms timer must not cancel it
+    // by scheduling its next interval or retry (both go through _schedule, which clears the timer)
+    this.startPending = true
     this._schedule(0)
   }
 
@@ -216,7 +233,10 @@ export class Syncer {
   _schedule(ms) {
     clearTimeout(this.timer)
     if (!this.started || this.stopped) return
-    this.timer = setTimeout(() => this.request().catch(() => {}), ms)
+    this.timer = setTimeout(() => {
+      this.startPending = false
+      this.request().catch(() => {})
+    }, ms)
     if (this.timer.unref) this.timer.unref()
   }
 
@@ -257,14 +277,17 @@ export class Syncer {
         .then(
           result => {
             this.failures = 0
-            if (this.started && !this.queued) this._schedule(this._intervalMs())
+            if (this.started && !this.queued && !this.startPending) this._schedule(this._intervalMs())
             return result
           },
           err => {
             this.failures++
             if (this.started && !this.queued && err.code !== 'SYNC_STOPPED') {
-              if (isFatalSyncError(this.state.errorCode)) clearTimeout(this.timer)
-              else this._schedule(Math.min(this.retryDelaysMs[Math.min(this.failures, this.retryDelaysMs.length) - 1], this._intervalMs()))
+              // a rejected login cancels an asked run too (login safety: only the user starts a new attempt)
+              if (isFatalSyncError(this.state.errorCode)) {
+                clearTimeout(this.timer)
+                this.startPending = false
+              } else if (!this.startPending) this._schedule(Math.min(this.retryDelaysMs[Math.min(this.failures, this.retryDelaysMs.length) - 1], this._intervalMs()))
             }
             throw err
           },
@@ -321,6 +344,7 @@ export class Syncer {
     const refines = []
     try {
       await inSlices(results, BODY_TX, slice => {
+        this._storeSources(slice)
         const n = this.index.setBodies(slice)
         refines.push(this.refineSearchText(slice, accountId, local))
         return n
@@ -330,6 +354,59 @@ export class Syncer {
       throw err
     }
     await Promise.all(refines)
+  }
+
+  /**
+   * The batch's whole sources (fetchBodies `cache`) into data/store, sealed, as the reader writes an opened message
+   * (<account>/<id>.eml), but as a cache copy: asynchronous and without fsync (SealedStore.writeCacheAsync), before the
+   * write slices, so the main thread does not wait for the disk. A row stored meanwhile (opened) is skipped; a failed write
+   * leaves the row without a file (logged once per code), the sync goes on. The path is set in the slice (_storeSources).
+   */
+  async _writeSources(results, accountId) {
+    for (const r of results) {
+      const source = r.cache
+      r.cache = null
+      if (!source || !this.sealed) continue
+      const now = this.index.get(r.id)
+      if (!now || now.store_path) continue
+      const rel = `${accountId}/${r.id}.eml`
+      try {
+        await this.sealed.writeCacheAsync(rel, source)
+        r.storeRel = rel
+      } catch (err) {
+        const code = errCode(err)
+        if (!this.cacheErrors.has(code)) {
+          this.cacheErrors.add(code)
+          this.log(`account ${accountId}: a synced message not stored (${code})`)
+        }
+      }
+      this._checkStopped() // a lock: nothing more is written (a file already there gets no path: the open writes it again)
+    }
+  }
+
+  /**
+   * In the slice's transaction turn: the store_path of each file written (only after its rename), unless the row was stored
+   * meanwhile (the reader wrote the same path) or is gone (its file goes too); the refiner then reads it by path.
+   */
+  _storeSources(slice) {
+    for (const r of slice) {
+      const rel = r.storeRel
+      r.storeRel = null
+      if (!rel) continue
+      const now = this.index.get(r.id)
+      if (!now) {
+        try {
+          this.sealed.remove(rel)
+        } catch {
+          // a held file stays; no row points at it
+        }
+        continue
+      }
+      if (now.store_path) continue
+      this.index.setStorePath(r.id, rel)
+      r.storePath = rel
+      r.source = null // the refiner reads the stored file
+    }
   }
 
   /** a run starts: its counters (kind: full | targeted | pop3) and its main-thread gap window */
@@ -606,7 +683,8 @@ export class Syncer {
         const useModseq = saved && saved.highest_modseq && mb.highestModseq
         const opts = { uid: true }
         if (useModseq) opts.changedSince = BigInt(saved.highest_modseq)
-        const updates = []
+        let updates = []
+        const since = performance.now()
         // CONDSTORE: one FETCH of the changes since the saved modseq; without it: the known UIDs in ranges
         const ranges = useModseq ? [`${reads.minKnown}:*`] : reads.ranges
         for (const range of ranges) {
@@ -621,6 +699,7 @@ export class Syncer {
           if (uids.length) for (const u of await reads.changedFlags(uids, flags)) updates.push(u)
           this._checkStopped()
         }
+        if (updates.length && this.seenGuard) updates = this._keepSeen(accountId, f.path, updates, this.seenGuard(f.path, since))
         if (updates.length) {
           await inSlices(updates, FLAG_TX, slice => this.index.setFlagsMany(accountId, f.path, slice), () => this._checkStopped(), () => this._walHold())
           changed = true
@@ -699,6 +778,34 @@ export class Syncer {
       },
       release: () => reader.release(res.snap),
     }
+  }
+
+  /**
+   * The flag updates without taking back a \\Seen set by an open whose STORE is still on its way (or came after the
+   * server's answer): such a row keeps \\Seen, its other flag changes still go in; an update left with nothing to change
+   * is dropped. Both ways (read worker and main thread) end here.
+   */
+  _keepSeen(accountId, folder, updates, keep) {
+    if (!keep) return updates
+    const out = []
+    for (const u of updates) {
+      const flags = u.flags ? u.flags.split(' ') : []
+      if (!keep.has(u.uid) || flags.includes('\\Seen')) {
+        out.push(u)
+        continue
+      }
+      const row = this.index.getByUid(accountId, folder, u.uid)
+      const local = new Set(row && row.flags ? row.flags.split(' ') : [])
+      // marked unread here since the open: nothing to keep
+      if (!local.has('\\Seen')) {
+        out.push(u)
+        continue
+      }
+      const withSeen = [...flags, '\\Seen']
+      if (row && local.size === withSeen.length && withSeen.every(x => local.has(x))) continue
+      out.push({ uid: u.uid, flags: withSeen.join(' ') })
+    }
+    return out
   }
 
   /** the folder step's reads on the main thread (no read worker, or it failed) */
@@ -873,6 +980,7 @@ export class Syncer {
           if (!lost && part.length > 1 && bad === part.length) throw err
         }
         this._checkStopped()
+        await this._writeSources(results, accountId)
         await this._setBodies(results, accountId, false)
         await this._walWait()
         done += part.length
@@ -891,7 +999,7 @@ export class Syncer {
     // a stored source goes by its path (only the id waits), the rest by its bytes
     const items = results
       .filter(r => r.source || r.storePath)
-      .map(r => (r.storePath ? { id: r.id, accountId, local, storePath: r.storePath } : { id: r.id, accountId, local, source: r.source }))
+      .map(r => (r.storePath ? { id: r.id, accountId, local: true, storePath: r.storePath } : { id: r.id, accountId, local, source: r.source }))
     for (const r of results) r.source = null
     if (items.length) await this.searchText.refineMany(items)
   }
@@ -904,7 +1012,8 @@ export class Syncer {
     try {
       for await (const msg of client.fetch(
         part.map(r => r.uid),
-        { uid: true, source: { start: 0, maxLength: this.bodyFetchBytes } },
+        // size: RFC822.SIZE, to tell a whole source from a cut one (only a whole one goes into data/store)
+        { uid: true, size: true, source: { start: 0, maxLength: this.bodyFetchBytes } },
         { uid: true },
       )) {
         raw.push(msg)
@@ -914,6 +1023,8 @@ export class Syncer {
     }
     // Parse after the fetch: no other IMAP command may run inside the fetch loop.
     const idByUid = new Map(part.map(r => [r.uid, r.id]))
+    const rowByUid = new Map(part.map(r => [r.uid, r]))
+    const cacheFrom = this.now() - SYNC_CACHE_DAYS * DAY_MS
     const results = []
     let parsed = 0
     for (const msg of raw) {
@@ -921,7 +1032,11 @@ export class Syncer {
       // one message's parse at a time on the main thread, a turn of the event loop between two
       if (parsed++) await tick()
       const body = await bodyFromSource(msg.source, { oldText: Boolean(this.searchText) })
-      results.push({ id: idByUid.get(msg.uid), ...body, source: this.searchText && body.state === BODY_STATE.INDEXED ? msg.source : null })
+      // the whole source (its length = the server's size), new enough, not stored yet: written in the body slice
+      const row = rowByUid.get(msg.uid)
+      const whole = this.sealed && msg.source && Number.isFinite(Number(msg.size)) && msg.source.length === Number(msg.size) && msg.source.length <= this.bodyFetchBytes
+      const cache = whole && !row.store_path && Number.isFinite(row.idate) && row.idate >= cacheFrom ? msg.source : null
+      results.push({ id: idByUid.get(msg.uid), ...body, source: this.searchText && body.state === BODY_STATE.INDEXED ? msg.source : null, cache })
       idByUid.delete(msg.uid)
     }
     // not returned by the server (deleted meanwhile): do not retry forever

@@ -172,6 +172,25 @@ export class SealedStore {
     }
   }
 
+  /**
+   * A cache copy (a message the server keeps; a damaged file is found by its tag and downloaded again): the same sealing
+   * and the same atomic name (temporary file, rename: a cut file never gets the final name), but asynchronous and without
+   * fsync, so the main thread does not wait for the disk (the sync stores many of them; write() fsyncs twice each).
+   */
+  async writeCacheAsync(rel, plain) {
+    const file = this.file(rel)
+    const sealed = this.seal(rel, plain)
+    await fs.promises.mkdir(path.dirname(file), { recursive: true })
+    const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
+    try {
+      await fs.promises.writeFile(tmp, sealed)
+      await fs.promises.rename(tmp, file)
+    } catch (err) {
+      await fs.promises.rm(tmp, { force: true }).catch(() => {})
+      throw err
+    }
+  }
+
   /** The plain bytes; ENOENT as from fs, store_corrupt for a damaged file. */
   read(rel) {
     return this.open(rel, fs.readFileSync(this.file(rel)))

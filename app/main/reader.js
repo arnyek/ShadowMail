@@ -40,6 +40,22 @@ export function offeredAttachments(parsed) {
   return parsed.attachments.filter(a => !(a.inline && shown.has(a)))
 }
 
+/**
+ * One open's diagnostic line (main.log), numbers and codes only: no subject, address, folder, message id or server. The
+ * keys and their order are fixed (read on the user's machine to see where an open's time goes). cached: the source came
+ * from data/store; seen: bg = \Seen set here and queued for the server (seen-queue.js), sync = \Seen set on the server
+ * before the view (a reader without the queue), local = a POP3 message (the flag lives only
+ * here), - = nothing to set (already read, or the open failed before), failed = asked for and not set; connect_ms = the
+ * wait for the interactive connection (0 when it was alive), lock_ms = the SELECT, fetch_ms = the download, store_ms =
+ * the STORE +FLAGS \Seen, parse_ms = the MIME parse (0 when not reached). The phases are floored, so their sum <= ms.
+ */
+export function openLogLine(s) {
+  const n = v => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+  const seen = ['bg', 'sync', 'local', 'failed'].includes(s.seen) ? s.seen : '-'
+  const result = s.result === 'ok' || /^[a-z_]+$/.test(s.result) ? s.result : 'error'
+  return `open account=${n(s.accountId)} cached=${s.cached ? 'yes' : 'no'} seen=${seen} ms=${n(s.ms)} connect_ms=${n(s.connectMs)} lock_ms=${n(s.lockMs)} fetch_ms=${n(s.fetchMs)} store_ms=${n(s.storeMs)} parse_ms=${n(s.parseMs)} result=${result}`
+}
+
 export class MessageReader {
   /**
    * @param index           MailIndex
@@ -47,7 +63,11 @@ export class MessageReader {
    * @param withConnection  (accountId, client => Promise) => Promise; SyncManager#withConnection
    * @param onChange        ({ accountId, folders }) => void, after a flag changed
    */
-  constructor({ index, sealed, withConnection, onChange = () => {}, log = () => {}, searchText = null }) {
+  constructor({ index, sealed, withConnection, onChange = () => {}, log = () => {}, searchText = null, markSeenLater = null }) {
+    // (accountId, id, flags) => queued?; SyncManager#markSeenLater (writes the flags and the pending row), null: \\Seen
+    // on the server before the view
+    this.markSeenLater = markSeenLater
+    this.clock = () => performance.now() // monotonic ms for the open's log line (a wall clock may step)
     this.searchText = searchText // the worker thread's refiner, or null (the visible text made here)
     this.index = index
     this.sealed = sealed
@@ -79,10 +99,28 @@ export class MessageReader {
     this.index.setStorePath(row.id, rel)
   }
 
-  /** Downloads the message (and sets \Seen in the same SELECT) or only sets \Seen. */
-  async #fromServer(row, { download, markSeen }) {
+  /**
+   * Downloads the message (and sets \Seen in the same SELECT) or only sets \Seen. `timing` (the open's log line) gets
+   * connectMs, lockMs, fetchMs and storeMs as far as the steps got; a connection that fails counts as connectMs.
+   */
+  async #fromServer(row, { download, markSeen }, timing = {}) {
+    const asked = this.clock()
+    let connected = false
+    try {
+      return await this.#onServer(row, { download, markSeen }, timing, asked, () => (connected = true))
+    } catch (err) {
+      if (!connected) timing.connectMs = this.clock() - asked
+      throw err
+    }
+  }
+
+  async #onServer(row, { download, markSeen }, timing, asked, onConnected) {
     return this.withConnection(row.account_id, async client => {
+      onConnected()
+      let t = this.clock()
+      timing.connectMs = t - asked
       const lock = await client.getMailboxLock(row.folder) // SELECT: read-write, \Seen may be set
+      timing.lockMs = this.clock() - t
       try {
         const known = this.index.getFolder(row.account_id, row.folder)
         const serverValidity = client.mailbox && client.mailbox.uidValidity != null ? String(client.mailbox.uidValidity) : null
@@ -90,11 +128,17 @@ export class MessageReader {
         if (known && known.uidvalidity && serverValidity && known.uidvalidity !== serverValidity) throw new ActionError('stale')
         let source = null
         if (download) {
+          t = this.clock()
           const msg = await client.fetchOne(String(row.uid), { uid: true, source: true }, { uid: true })
+          timing.fetchMs = this.clock() - t
           if (!msg || !msg.source) throw new ActionError('gone')
           source = msg.source
         }
-        if (markSeen) await client.messageFlagsAdd(String(row.uid), ['\\Seen'], { uid: true })
+        if (markSeen) {
+          t = this.clock()
+          await client.messageFlagsAdd(String(row.uid), ['\\Seen'], { uid: true })
+          timing.storeMs = this.clock() - t
+        }
         return source
       } finally {
         lock.release()
@@ -116,39 +160,83 @@ export class MessageReader {
    * Setting \Seen may fail on its own (offline, cached message): the message is still shown, `seenError` says why.
    */
   async open(id) {
+    const started = this.clock()
+    const stat = { accountId: 0, cached: false, seen: '-', result: 'ok' }
+    try {
+      return await this.#open(id, stat)
+    } catch (err) {
+      stat.result = (err && err.code) || 'error'
+      throw err
+    } finally {
+      stat.ms = this.clock() - started
+      this.log(openLogLine(stat)) // every open, the quick cached ones too
+    }
+  }
+
+  async #open(id, stat) {
     const seq = ++this.openSeq
     this.current = null // "load images" never carries over to another message
     const row = this.index.get(id)
     if (!row) throw new ActionError('not_found')
+    stat.accountId = row.account_id
     const isImap = row.uid !== null && row.uid !== undefined
     const unseen = !hasFlag(row.flags, '\\Seen')
     let source = this.#readCached(row)
+    stat.cached = !!source
     let seenDone = false
     let seenError = null
+    // an unread IMAP message: \\Seen here at once, on the server in the background (markSeenLater); without it (tests,
+    // tools) it is set on the server before the view, as before
+    const later = Boolean(isImap && unseen && this.markSeenLater)
     if (!source) {
       if (!isImap) throw new ActionError('not_downloaded')
-      source = await this.#fromServer(row, { download: true, markSeen: unseen })
+      try {
+        source = await this.#fromServer(row, { download: true, markSeen: unseen && !later }, stat)
+      } catch (err) {
+        if (unseen && !later) stat.seen = 'failed'
+        throw err
+      }
       seenDone = unseen
+      if (unseen && !later) stat.seen = 'sync'
       this.#writeCache(row, source)
+    } else if (later) {
+      seenDone = true
     } else if (unseen && isImap) {
       try {
-        await this.#fromServer(row, { download: false, markSeen: true })
+        await this.#fromServer(row, { download: false, markSeen: true }, stat)
         seenDone = true
+        stat.seen = 'sync'
       } catch (err) {
         seenError = err.code || 'unknown'
+        stat.seen = 'failed'
         this.log(`message ${id}: \\Seen not set (${seenError})`)
       }
     } else if (unseen) {
       seenDone = true // local (POP3) message: the flag lives only here
+      stat.seen = 'local'
     }
     let flags = row.flags || ''
+    if (later) {
+      // the local \\Seen and the pending row in one transaction (the sync's flag check sees both at once)
+      const read = addFlag(row.flags, '\\Seen')
+      if (this.markSeenLater(row.account_id, row.id, read)) {
+        stat.seen = 'bg'
+        flags = read
+        this.onChange({ accountId: row.account_id, folders: [row.folder] })
+      } else {
+        stat.seen = 'failed' // the account stopped meanwhile: left unread, as the server has it
+      }
+      seenDone = false
+    }
     if (seenDone) flags = this.#markSeenLocally(row)
 
     // an attachment without a name is named in the interface language (read at the open: the language can change)
     // the old rule's text and preview are written only into a row not indexed yet (pinOpened): only then is the
     // (capped) HTML -> text of mailparser made; an HTML over the cap gets its preview from the worker (htmlTextLate)
     const needsText = row.body_state !== BODY_STATE.INDEXED
+    const parseStart = this.clock()
     const parsed = await parseMessage(source, { attachmentFallback: t.attachmentFallback, htmlText: needsText })
+    stat.parseMs = this.clock() - parseStart
     // pinned; a row not yet indexed gets the old rule's text and preview at once (as
     // before), and the search text becomes the visible text, of an already indexed row too (it was indexed by the old
     // rule: an old IMAP message gets clean on its open). The preview of an indexed row does not change.
@@ -224,13 +312,13 @@ export class MessageReader {
     return this.current && this.current.imagesAllowed ? this.current.imageHosts : new Set()
   }
 
-  /** A cid: image of the open message, or null (other messages, non-images, unknown cid). */
+  /** A cid: image of the open message, or null (other messages, non-images, unknown cid). The name for "Kép mentése…". */
   cidImage(id, cid) {
     const cur = this.#currentFor(id)
     if (!cur) return null
     const part = cidResolver(cur.parsed.attachments)(cid)
     if (!part || !CID_IMAGE_TYPES.includes(part.contentType)) return null
-    return { contentType: part.contentType, content: part.content }
+    return { contentType: part.contentType, content: part.content, filename: part.filename || '' }
   }
 
   /** The attachments of the open message the reader offers (offeredAttachments), with their content: "Összes mentése". */

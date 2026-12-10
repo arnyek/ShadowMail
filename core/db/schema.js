@@ -421,4 +421,21 @@ export const MIGRATIONS = [
       db.exec('CREATE INDEX idx_messages_pending_idate ON messages (account_id, body_state, idate)')
     },
   },
+  {
+    version: 19,
+    name: 'pending_seen: the opened messages whose \\Seen still has to reach the server',
+    up(db) {
+      // an opened unread IMAP message is read here at once and its \\Seen goes to the server in the background
+      // (app/main/seen-queue.js). The row is written with the local \\Seen in one transaction and goes after the STORE; a
+      // lock, a quit or a crash keeps it, so the next unlock sends it (on a CONDSTORE server the sync would never bring the
+      // server's unread state back for an unchanged message). Its folder, UID and UIDVALIDITY are read at the STORE; the
+      // row goes with its message. Additive: the older code ignores the table.
+      db.exec(`
+        CREATE TABLE pending_seen (
+          message_id INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
+          created_at INTEGER NOT NULL
+        )
+      `)
+    },
+  },
 ]

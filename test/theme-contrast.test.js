@@ -80,6 +80,9 @@ const TEXT_PAIRS = [
   // the composer's writing surface: the message's own light page in every theme
   ['--c-mail-text', ['--c-mail-bg']],
   ['--c-mail-text-2', ['--c-mail-bg']],
+  // find in the message: the text on a match and on the current one
+  ['--c-find-text', ['--c-find']],
+  ['--c-find-text', ['--c-find-current']],
   ['--c-text', ['--c-bg']],
   ['--c-text', ['--c-surface']],
   ['--c-text', ['--c-surface-2']],
@@ -134,6 +137,8 @@ const ICON_PAIRS = [
   ['--c-accent', ['--c-surface-2']],
   ['--c-star', ['--c-bg']],
   ['--c-star', ['--c-surface-2']],
+  // the current find match's outline in a plain body (on the reader)
+  ['--c-find-outline', ['--c-bg']],
   ['--c-star', ['--c-hover']],
   ['--c-danger', ['--c-bg']],
   // the Checkbox switch (ui/ui.css): the track off is --c-text-2 (the pair above; --c-border-strong measured only
@@ -295,7 +300,7 @@ test('every color token of theme.css is checked in some pair (or explicitly exem
 })
 
 // the message frame's background: light in every theme (the message keeps its own colors), never overridden
-const THEME_INDEPENDENT = ['--c-mail-bg', '--c-mail-text', '--c-mail-text-2', '--c-mail-quote']
+const THEME_INDEPENDENT = ['--c-mail-bg', '--c-mail-text', '--c-mail-text-2', '--c-mail-quote', '--c-find', '--c-find-current', '--c-find-outline', '--c-find-text']
 const overrides = id => {
   const out = new Set()
   for (const body of blocks(css, sel => sel.split(',').some(x => x.trim().replace(/^:root/, '') === `[data-theme="${id}"]`))) {

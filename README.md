@@ -54,6 +54,10 @@ The interface is Hungarian by default; Settings / Appearance / Nyelv / Language 
   **next** message of the list (the one below) opens instead; after the last one, the previous one.
 - Where there is nowhere to archive to (the account has no Archive folder, or the message is in it already), End does
   nothing but a line says why; the Archive button stays in its place, grayed out, and its tooltip says why.
+- **Ctrl+F**: find in the message text (also in the **More** menu: "Find in message"). The bar opens below the
+  toolbar; case and accents do not count ("kazan" finds "Kazán"). The matches are highlighted and the bar shows where
+  you are ("3 / 12"); **Enter** goes to the next, **Shift+Enter** to the previous (wrapping at the end), **Esc** closes
+  it. At most 1000 matches are marked ("1000+"). Opening another message closes the bar.
 - The keys work after a click into the message text too. In a text field, a menu, a dialog and on a pane divider they
   keep their usual meaning.
 
@@ -253,6 +257,35 @@ color, order and delete labels.
 - **On a POP3 account** a label is kept on this computer and shows on every local copy of the message. When the message
   has no Message-ID and no Date header, a copy downloaded again does not show its label.
 - Claude (MCP) can put existing labels on and take them off; only you can make, rename and delete them.
+
+### New in 0.24.0, known limits
+
+- **Find in the message:** **Ctrl+F**, or "Find in message" in the **More** menu: the find bar opens below the
+  reader's toolbar, the matches are highlighted, Enter / Shift+Enter go to the next / previous one, Esc closes it (see
+  above: Keys with a message open).
+- **Faster opening:** opening a message does not wait for the server. It shows as read here at once and goes to the
+  server in the background (also without a connection, and after a lock, a quit or a crash at the next connection; if
+  the server refuses it for good, the server's state wins). The sync stores the whole text of new messages of at most
+  256 KB and at most 30 days old, encrypted, so opening those needs no download either. Every open writes one line to
+  the log (`main.log`) with the time of its steps, without content.
+- **Refresh:** a sync asked for with the **Refresh** button is not lost when another run ends just then (before, the
+  next scheduled run came only).
+- **Drag handle:** the handle before the open message's subject sits at the middle of the subject's first line.
+- **Image in a message:** on an image that came with the message (embedded, or written into the message) the
+  right-click menu has **Save image…** (the program asks where; the file's extension is the image's real type), and on
+  a PNG or JPEG image **Copy image** too (the image goes to the clipboard, to paste into Paint or Word, say). If the
+  copy fails, the clipboard keeps what it had and the program says so. An external image shown after **Load images**
+  has only **Save image…**: for it the program downloads the image once more from the sender's server (the server sees
+  this second request too), without cookies or referrer, follows no redirect and takes at most 20 MB; if the server
+  sends no image, nothing is saved.
+
+Known limits of this release:
+
+- On Windows the above was not measured, only on Linux; the Windows check comes before the release.
+- Copying a GIF, WebP, BMP or ICO image, and copying an external image, are not there yet (the right-click menu has
+  no **Copy image** then).
+- On the first unlock the database structure changes (a new table): the program makes a backup first
+  (`data\mail.sqlite.bak-18`, see below: When the database structure changes).
 
 ### New in 0.23.0, known limits
 

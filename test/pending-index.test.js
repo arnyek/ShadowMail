@@ -16,13 +16,14 @@ import { FakePop3Server } from './helpers/fake-pop3.js'
 
 const NOW = Date.UTC(2026, 10, 20, 12, 0, 0)
 // the old queries, on the old index (the order the body phase had until migration 18)
-const OLD_PENDING = `SELECT id, folder, uid FROM messages INDEXED BY idx_messages_idate
+// the old query's rows and order, with the columns the sync cache reads now (idate, store_path)
+const OLD_PENDING = `SELECT id, folder, uid, idate, store_path FROM messages INDEXED BY idx_messages_idate
   WHERE account_id = ? AND body_state = 0 AND uid IS NOT NULL ORDER BY idate DESC LIMIT ?`
 const OLD_LOCAL = `SELECT id, store_path FROM messages INDEXED BY idx_messages_idate
   WHERE account_id = ? AND body_state = 0 AND uid IS NULL AND store_path IS NOT NULL ORDER BY idate DESC LIMIT ?`
 // MailIndex's own statements (pinned with INDEXED BY: unpinned, the planner left the index for the local rows after
 // ANALYZE with many pending, measured)
-const NEW_PENDING = 'SELECT id, folder, uid FROM messages INDEXED BY idx_messages_pending_idate WHERE account_id = ? AND body_state = 0 AND uid IS NOT NULL ORDER BY idate DESC LIMIT ?'
+const NEW_PENDING = 'SELECT id, folder, uid, idate, store_path FROM messages INDEXED BY idx_messages_pending_idate WHERE account_id = ? AND body_state = 0 AND uid IS NOT NULL ORDER BY idate DESC LIMIT ?'
 const NEW_LOCAL = 'SELECT id, store_path FROM messages INDEXED BY idx_messages_pending_idate WHERE account_id = ? AND body_state = 0 AND uid IS NULL AND store_path IS NOT NULL ORDER BY idate DESC LIMIT ?'
 const plan = (db, sql) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(1, 500).map(r => r.detail).join(' | ')
 

@@ -15,7 +15,8 @@
 //    handle).
 // 5. Every pane (right, bottom, none) and every theme in an 860 px window with the list at its widest (the 360 px
 //    reader): the handle is there, 24 x 24, inside the reader; a long subject wraps beside it, nothing out of the reader;
-//    --shots: the window per theme.
+//    the handle's centre is 2 px below the centre of the subject's first line box (one line and wrapped), and the handle
+//    (its hover background) stays inside the subject row; --shots: the window per theme.
 // The page console has no error or warning.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -168,7 +169,14 @@ try {
       const subjectEl = document.querySelector('section.reader .reader-subject')
       const s = subjectEl.getBoundingClientRect()
       const header = document.querySelector('section.reader .reader-header')
+      const row = document.querySelector('section.reader .reader-subject-row').getBoundingClientRect()
+      const line = parseFloat(getComputedStyle(subjectEl).lineHeight)
       return {
+        // the handle's centre against the first line box's centre (+2 px wanted), and inside the subject row
+        centre: +((hd.top + hd.height / 2) - (s.top + line / 2)).toFixed(2),
+        marginTop: getComputedStyle(document.querySelector('section.reader .reader-drag-handle')).marginTop,
+        inRow: hd.top >= row.top - 0.5 && hd.bottom <= row.bottom + 0.5,
+        lines: Math.round(s.height / line),
         reader: Math.round(reader.width),
         handle: [Math.round(hd.width), Math.round(hd.height)],
         handleInside: hd.left >= reader.left - 0.5 && hd.right <= reader.right + 0.5,
@@ -182,6 +190,7 @@ try {
     await openMessage('Egy')
     const r = await fit()
     check(`5. pane ${p}: the handle there, 24 x 24, inside the reader`, r.handle[0] >= 24 && r.handle[1] >= 24 && r.handleInside && r.subjectInside, JSON.stringify(r))
+    check(`5. pane ${p}: the handle on the subject's line, 2 px below its centre, inside the row`, Math.abs(r.centre - 2) <= 0.5 && r.inRow, JSON.stringify(r))
   }
   for (const { id } of THEMES) {
     await pane('right', id, 860)
@@ -192,6 +201,7 @@ try {
     await sleep(300)
     const r = await fit()
     check(`5. ${id}, ${r.reader} px reader, a long subject: the handle 24 x 24 inside, the subject wraps beside it, nothing out`, r.reader <= 362 && r.handle[0] >= 24 && r.handle[1] >= 24 && r.handleInside && r.subjectInside && r.headerOverflow <= 1 && r.page <= 0, JSON.stringify(r))
+    check(`5. ${id}, the wrapped subject: the handle on its first line, 2 px below its centre, inside the row`, r.lines >= 2 && Math.abs(r.centre - 2) <= 0.5 && r.inRow, JSON.stringify(r))
     if (shots) await page.screenshot({ path: path.join(shots, `${id}-860.png`) })
   }
 

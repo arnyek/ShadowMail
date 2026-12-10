@@ -626,9 +626,25 @@ export const hu = {
   readerToolsLabel: 'Műveletek a levélen',
   readerDragHandle: 'Húzd egy mappára vagy más programba',
   // the right-click menu in a message (the items the main process offers)
-  readerContextMenu: { copyLink: 'Link másolása', openLink: 'Megnyitás böngészőben', copyAddress: 'E-mail cím másolása', newMail: 'Új levél ide', copy: 'Másolás', selectAll: 'Az összes kijelölése' },
+  readerContextMenu: { copyLink: 'Link másolása', openLink: 'Megnyitás böngészőben', copyAddress: 'E-mail cím másolása', newMail: 'Új levél ide', saveImage: 'Kép mentése…', copyImage: 'Kép másolása', copy: 'Másolás', selectAll: 'Az összes kijelölése' },
+  // the base name offered when an image without a part name is saved (ASCII, as attachmentFallback)
+  imageFileFallback: 'kep',
+  // a failed image save or copy from the message's menu (the main process's answer), shown as the action notice
+  imageMenuFailed: { gone: 'A kép már nem érhető el.', save_failed: 'A képet nem sikerült menteni.', copy_failed: 'A képet nem sikerült a vágólapra másolni.', busy: 'Egy kép mentése már folyamatban van.', redirect: 'A kép szervere máshová irányított, a képet nem mentettem.', http_status: 'A kép szervere hibát adott, a képet nem mentettem.', too_large: 'A kép 20 MB-nál nagyobb, nem mentettem.', timeout: 'A kép szervere nem válaszolt időben, a képet nem mentettem.', not_image: 'A szerver nem képet küldött, nem mentettem.', network: 'A képet nem sikerült letölteni.' },
   readerContextMenuLabel: 'Műveletek a levélben',
   readerMore: 'További',
+  // find in the open message (the bar under the reader's toolbar)
+  find: {
+    open: 'Keresés a levélben (Ctrl+F)',
+    label: 'Keresés a levélben',
+    placeholder: 'Keresés a levélben',
+    clear: 'Keresés törlése',
+    prev: 'Előző találat (Shift+Enter)',
+    next: 'Következő találat (Enter)',
+    close: 'Keresés bezárása (Esc)',
+    none: 'Nincs találat',
+    count: (at, n, capped) => `${at} / ${n}${capped ? '+' : ''}`,
+  },
   readerDetailsShow: 'Részletek megjelenítése',
   repliedLine: {
     on: 'Válaszoltál: ',
@@ -679,7 +695,6 @@ export const hu = {
   // the header's quick switch: what is on now, and what one click gives
   readerPaneShort: { none: 'olvasópanel nélkül', right: 'olvasópanel jobbra', bottom: 'olvasópanel alul' },
   readerPaneButton: (now, next) => `Elrendezés: ${hu.readerPaneShort[now]}. Kattintásra: ${hu.readerPaneShort[next]}`,
-  readerSeenFailed: code => `A levelet nem sikerült olvasottnak jelölni a szerveren: ${hu.syncError(code)}`,
   readerErrors: {
     not_found: 'Ez a levél már nincs meg (közben törölték vagy áthelyezték).',
     gone: 'Ez a levél már nincs meg a szerveren.',

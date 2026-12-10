@@ -1125,8 +1125,10 @@ main.app > .error {
   justify-content: center;
   width: 24px;
   height: 24px;
-  /* on the subject's first line (its line box is taller than the handle) */
-  margin-top: 1px;
+  /* centred on the subject's first line box (taller than the handle), plus 2 px: the line box centre
+     sits above the capitals' centre, so the dots would look high; flex-start keeps it on the first
+     line when the subject wraps */
+  margin-top: calc((var(--fs-xl) * var(--lh) - 24px) / 2 + 2px);
   border-radius: var(--radius-s);
   color: var(--c-text-2);
   cursor: grab;
@@ -1458,6 +1460,69 @@ main.app > .error {
 .mail-text a {
   color: var(--c-accent);
   text-decoration: underline;
+}
+
+/* find in the message: the marks of a plain body (the frame's own are in protocols.js BASE_STYLE, the same colors) */
+.mail-text mark.smf {
+  background: var(--c-find);
+  color: var(--c-find-text);
+}
+.mail-text mark.smf-current {
+  background: var(--c-find-current);
+  outline: 2px solid var(--c-find-outline);
+}
+
+/* the find bar under the reader's toolbar: it stays on screen while the reader scrolls */
+.reader-find {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  background: var(--c-bg);
+  border-bottom: 1px solid var(--c-border);
+  container: reader-find / inline-size;
+}
+.reader-find > .icon-btn {
+  align-self: center;
+  flex: none;
+}
+.reader-find-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.reader-find-count {
+  flex: none;
+  min-width: 0;
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.reader-find-zero {
+  display: none;
+}
+/* a narrow bar: "0 / 0" instead of the words, so the field keeps >= 100 px (the words stay for the screen reader).
+   Measured: the narrowest reader's bar is 359 px, the field there 86 px beside "0 / 0" and 34 px beside the words */
+@container reader-find (width < 440px) {
+  .reader-find-zero {
+    display: inline;
+  }
+  .reader-find-none {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
 }
 
 .warn {

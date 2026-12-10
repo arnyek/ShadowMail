@@ -35,7 +35,9 @@ export function viewCsp(imagesAllowed) {
 
 // Readable defaults for mails that bring no styles; the mail's own CSS wins.
 const BASE_STYLE = `html{color-scheme:light}body{margin:12px;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:#1f2328;background:#fff;overflow-wrap:anywhere}
-img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}blockquote{margin:0 0 0 8px;padding-left:8px;border-left:3px solid #d0d7de}`
+img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}blockquote{margin:0 0 0 8px;padding-left:8px;border-left:3px solid #d0d7de}
+mark.smf{background:#fff3a3!important;color:#1f2328!important}mark.smf:target{background:#ff9632!important;outline:2px solid #e8590c!important}
+mark.smf-off{background:none!important;color:inherit!important}`
 
 export function viewDocument(bodyHtml, imagesAllowed) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${viewCsp(imagesAllowed)}">` +

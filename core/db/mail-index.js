@@ -181,6 +181,16 @@ export class MailIndex {
         WHERE account_id = @account_id AND body_state = 3 AND (@cutoff IS NULL OR idate IS NULL OR idate >= @cutoff)`),
       setPinned: p('UPDATE messages SET body_pinned = ? WHERE id = ?'),
       setStorePath: p('UPDATE messages SET store_path = ? WHERE id = ?'),
+      // the background \\Seen (migration 19, app/main/seen-queue.js)
+      addPendingSeen: p('INSERT OR REPLACE INTO pending_seen (message_id, created_at) VALUES (?, ?)'),
+      pendingSeen: p(`SELECT m.id, m.folder, m.uid, m.flags, f.uidvalidity FROM pending_seen p
+        JOIN messages m ON m.id = p.message_id
+        LEFT JOIN folders f ON f.account_id = m.account_id AND f.path = m.folder
+        WHERE m.account_id = ? ORDER BY p.created_at, p.message_id`),
+      pendingSeenUids: p(`SELECT m.uid FROM pending_seen p JOIN messages m ON m.id = p.message_id
+        WHERE m.account_id = ? AND m.folder = ?`),
+      dropPendingSeen: p('DELETE FROM pending_seen WHERE message_id = ?'),
+      forgetModseq: p('UPDATE folders SET highest_modseq = NULL WHERE account_id = ? AND path = ?'),
       // rows stored before 0.15.1 whose To and Cc give no recipient (empty, or only a group name such as
       // "undisclosed-recipients <>": the list's own rule, recipient_key): their Bcc (the column's fallback) is not known yet
       bccUnknown: p(`SELECT id, uid, store_path FROM messages
@@ -225,7 +235,7 @@ export class MailIndex {
       // every local row (measured); without it a query with nothing pending walked every row of the account
       pendingLocal: p(`SELECT id, store_path FROM messages INDEXED BY idx_messages_pending_idate
         WHERE account_id = ? AND body_state = 0 AND uid IS NULL AND store_path IS NOT NULL ORDER BY idate DESC LIMIT ?`),
-      pending: p(`SELECT id, folder, uid FROM messages INDEXED BY idx_messages_pending_idate
+      pending: p(`SELECT id, folder, uid, idate, store_path FROM messages INDEXED BY idx_messages_pending_idate
         WHERE account_id = ? AND body_state = 0 AND uid IS NOT NULL ORDER BY idate DESC LIMIT ?`),
       pendingCount: p('SELECT COUNT(*) AS n FROM messages WHERE account_id = ? AND body_state = 0 AND uid IS NOT NULL'),
       pendingLocalCount: p('SELECT COUNT(*) AS n FROM messages WHERE account_id = ? AND body_state = 0 AND uid IS NULL AND store_path IS NOT NULL'),
@@ -578,6 +588,43 @@ export class MailIndex {
   // Downloaded full message (.eml), relative to the data folder's store directory.
   setStorePath(id, relPath) {
     this.s.setStorePath.run(relPath, id)
+  }
+
+  /** An opened unread IMAP message: read here (flags) and its \\Seen waiting for the server, in one transaction. */
+  markReadPending(id, flags, at) {
+    this.db.transaction(() => {
+      this.s.setFlagsById.run(flags, id)
+      this.s.addPendingSeen.run(id, at)
+    })()
+  }
+
+  /** The account's messages whose \\Seen waits, oldest first: { id, folder, uid, flags, uidvalidity } as they are now. */
+  pendingSeen(accountId) {
+    return this.s.pendingSeen.all(accountId)
+  }
+
+  /** The UIDs of `folder` whose \\Seen waits (the sync's flag check keeps their local \\Seen). */
+  pendingSeenUids(accountId, folder) {
+    return this.s.pendingSeenUids.all(accountId, folder).map(r => r.uid)
+  }
+
+  /** Sent (or not to be sent any more): the rows go. */
+  clearPendingSeen(ids) {
+    this.db.transaction(() => {
+      for (const id of ids) this.s.dropPendingSeen.run(id)
+    })()
+  }
+
+  /**
+   * Cannot be sent (a new UIDVALIDITY, a refused or void STORE): the rows go and the folder forgets its HIGHESTMODSEQ, so
+   * the next full run compares every flag and the server's state comes back (CHANGEDSINCE would not bring an unchanged
+   * message), in one transaction.
+   */
+  failPendingSeen(ids, accountId, folder) {
+    this.db.transaction(() => {
+      for (const id of ids) this.s.dropPendingSeen.run(id)
+      this.s.forgetModseq.run(accountId, folder)
+    })()
   }
 
   setFlagsById(id, flags) {

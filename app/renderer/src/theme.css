@@ -22,6 +22,12 @@
   --c-mail-text: #1f1f1f;
   --c-mail-text-2: #5f6368;
   --c-mail-quote: #c4c9d0;
+  /* find in the message: a match, the current one and its outline, the text on them; the same as the message frame's
+     own (protocols.js BASE_STYLE), in every theme */
+  --c-find: #fff3a3;
+  --c-find-current: #ff9632;
+  --c-find-outline: #e8590c;
+  --c-find-text: #1f2328;
   /* the message list's rows: a read row on a tinted background, an unread one on the page's own color (it stands out
      as a block, with the bold sender, subject and date), a selected one on a stronger, bluish color */
   --c-row-read: #f2f4f7;

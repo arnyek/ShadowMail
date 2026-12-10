@@ -53,6 +53,10 @@ Windows írja, nem a program. A Windows „Legutóbbi fájlok” listájába a S
   van, a lista **következő** (alatta lévő) levele nyílik meg; ha az volt az utolsó, az előző.
 - Ahol nincs hova archiválni (a fióknak nincs Archívum-mappája, vagy a levél már ott van), az End nem csinál semmit,
   csak egy sor mondja meg, miért; az Archiválás gomb a helyén marad, szürkén, és a súgója mondja meg, miért.
+- **Ctrl+F**: keresés a levél szövegében (a **További** menüben is: "Keresés a levélben"). A sáv az eszköztár alatt
+  nyílik; a kis- és nagybetű és az ékezet nem számít ("kazan" megtalálja a "Kazán"-t). A találatok kiemelve, a sáv
+  mutatja, hányadiknál tartasz ("3 / 12"); **Enter** a következő, **Shift+Enter** az előző (a végén körbe), **Esc**
+  bezárja. Legfeljebb 1000 találatot jelöl ("1000+"). Másik levél megnyitásakor a sáv bezárul.
 - A billentyűk akkor is működnek, ha a levél szövegébe kattintottál. Szövegmezőben, menüben, párbeszédablakban és a
   panelek elválasztóján a megszokott jelentésük marad.
 
@@ -248,6 +252,34 @@ színezhetsz, rendezhetsz és törölhetsz címkét.
 - **POP3-fióknál** a címke ezen a gépen tárolódik, és a levél minden helyi példányán látszik. Ha a levélnek nincs
   Message-ID és Date fejléce, egy újra letöltött példányán a címke nem látszik.
 - Claude (MCP) felteheti és leveheti a meglévő címkéket; létrehozni, átnevezni és törölni csak te tudsz.
+
+### Újdonságok a 0.24.0-ban, ismert korlátok
+
+- **Keresés a levélben:** **Ctrl+F**, vagy a **További** menü "Keresés a levélben" pontja: a keresősáv az olvasó
+  eszköztára alatt nyílik, a találatok kiemelve, Enter / Shift+Enter a következő / előző, Esc bezárja (lásd fent:
+  Billentyűk megnyitott levélnél).
+- **Gyorsabb megnyitás:** a levél megnyitása nem vár a szerverre. Az olvasottság azonnal itt látszik, a szerverre a
+  háttérben megy fel (kapcsolat nélkül is, és zárolás, kilépés vagy összeomlás után is felmegy a következő
+  kapcsolódáskor; ha a szerver végleg elutasítja, a szerver állapota nyer). A szinkron az új, legfeljebb 256 KB-os és
+  30 napnál nem régebbi levelek teljes szövegét titkosítva eltárolja, így ezek megnyitásához letöltés sem kell. Minden
+  megnyitás egy sort ír a naplóba (`main.log`) a lépések idejével, tartalom nélkül.
+- **Frissítés:** a **Frissítés** gombra kért szinkron nem vész el, ha közben egy másik futás épp véget ér (előtte
+  ilyenkor csak a következő időzített futás jött).
+- **Fogantyú:** a megnyitott levél tárgya előtti fogantyú a tárgy első sorának közepén ül.
+- **Kép a levélben:** a levélben jött képen (beágyazott vagy a levélbe írt kép) a jobb klikk menüjében **Kép
+  mentése…** (a program megkérdezi, hová; a fájl kiterjesztése a kép valódi típusa), PNG- és JPEG-képen **Kép
+  másolása** is (a kép a vágólapra kerül, beilleszthető pl. Paintbe vagy Wordbe). Ha a másolás nem sikerül, a vágólap
+  tartalma marad, és a program szól. A **Képek betöltése** után megjelenő külső képen csak **Kép mentése…** van: a
+  program ehhez a képet még egyszer letölti a küldő szerveréről (a szerver ezt a második kérést is látja), süti és
+  hivatkozó nélkül, átirányítást nem követ, és legfeljebb 20 MB-ot fogad el; ha a szerver nem képet küld, nem ment semmit.
+
+A kiadás ismert korlátai:
+
+- Windowson a fentieket nem mértük, csak Linuxon; a Windows-próba a kiadás előtt történik.
+- A GIF-, WebP-, BMP- és ICO-kép másolása, és a külső kép másolása még nincs (a jobb klikk menüben nincs ilyenkor
+  **Kép másolása**).
+- Az első feloldáskor az adatbázis szerkezete változik (egy új tábla): a program előbb mentést készít
+  (`data\mail.sqlite.bak-18`, lásd lent: Ha az adatbázis szerkezete változik).
 
 ### Újdonságok a 0.23.0-ban, ismert korlátok
 

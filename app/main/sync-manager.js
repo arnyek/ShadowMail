@@ -16,6 +16,7 @@ import { errCode } from '../../core/log-safe.js'
 import { uploadLocalLabels } from '../../core/imap/label-upload.js'
 import { BodyGate } from '../../core/imap/body-gate.js'
 import { createLoopWatch } from './loop-watch.js'
+import { SeenQueue } from './seen-queue.js'
 
 export const STATUS_THROTTLE_MS = 250
 export const IDLE_MAX_MS = 5 * 60_000 // re-issue IDLE before servers drop a quiet connection
@@ -88,6 +89,19 @@ export class SyncManager {
     this.flushTimer = null
     this.pendingStatus = false
     this.pendingChanges = new Map()
+    // \\Seen of the opened messages, sent in the background on the interactive connection (seen-queue.js)
+    this.seen = new SeenQueue({ index, withConnection: (accountId, fn) => this.withConnection(accountId, fn), log: line => this.log(line) })
+  }
+
+  /**
+   * An opened unread IMAP message: read here (`flags`) and its \\Seen queued for the server in one transaction
+   * (pending_seen), then sent in the background (the open does not wait). false (nothing written): locked or no account.
+   */
+  markSeenLater(accountId, id, flags) {
+    if (!this.active || !this.entries.has(accountId)) return false
+    this.index.markReadPending(id, flags, this.now())
+    this.seen.push(accountId).catch(() => {})
+    return true
   }
 
   async #connectImap(account, { idle = false } = {}) {
@@ -300,6 +314,9 @@ export class SyncManager {
       onRunEnd: summary => this.#logRun(summary),
       searchText: this.searchText,
       uploadLabels: this.labels ? client => uploadLocalLabels({ labels: this.labels, client, accountId: id, log: this.log }) : null,
+      // the opened messages whose \\Seen is on its way: the flag check does not take it back
+      seenGuard: (folder, since) => this.seen.guard(id, folder, since),
+      log: line => this.log(line),
       ...this.syncerOptions,
     })
     entry.idle = new IdleWatcher({
@@ -309,6 +326,7 @@ export class SyncManager {
       onChange: path => !entry.fatal && entry.syncer.request({ folders: [path] }).catch(() => {}),
       onReconnect: () => {
         entry.idleError = null
+        this.seen.push(id).catch(() => {}) // the connection is back: the waiting \\Seen goes
         if (!entry.fatal) entry.syncer.request().catch(() => {}) // back online: catch up everything
         this.#queueStatus()
       },
@@ -333,6 +351,7 @@ export class SyncManager {
     const entry = this.entries.get(id)
     if (!entry) return
     this.entries.delete(id)
+    this.seen.drop(id) // its sending stops; the waiting rows stay in pending_seen for the next start
     entry.syncer.stop()
     // the old run must be gone before a new one starts: a POP3 server keeps the mailbox locked for the
     // old session and answers the new login with [IN-USE]; at most 10 s
@@ -342,6 +361,9 @@ export class SyncManager {
   }
 
   #onSyncState(entry, state) {
+    // a run starting: the waiting \\Seen of the account is tried again
+    if (state.running && !entry.wasRunning && entry.idle !== NO_IDLE && this.entries.get(entry.accountId) === entry) this.seen.push(entry.accountId).catch(() => {})
+    entry.wasRunning = state.running
     if (!state.running && state.lastFinished && state.lastFinished !== entry.seenFinished) {
       // a run finished successfully
       entry.seenFinished = state.lastFinished

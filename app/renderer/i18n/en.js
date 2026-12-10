@@ -631,9 +631,25 @@ export const en = {
   readerToolsLabel: 'Actions on the message',
   readerDragHandle: 'Drag to a folder or another program',
   // the right-click menu in a message (the items the main process offers)
-  readerContextMenu: { copyLink: 'Copy link', openLink: 'Open in browser', copyAddress: 'Copy email address', newMail: 'New message to this address', copy: 'Copy', selectAll: 'Select all' },
+  readerContextMenu: { copyLink: 'Copy link', openLink: 'Open in browser', copyAddress: 'Copy email address', newMail: 'New message to this address', saveImage: 'Save image…', copyImage: 'Copy image', copy: 'Copy', selectAll: 'Select all' },
+  // the base name offered when an image without a part name is saved (ASCII, as attachmentFallback)
+  imageFileFallback: 'image',
+  // a failed image save or copy from the message's menu (the main process's answer), shown as the action notice
+  imageMenuFailed: { gone: 'The image is no longer available.', save_failed: 'The image could not be saved.', copy_failed: 'The image could not be copied to the clipboard.', busy: 'An image is already being saved.', redirect: 'The image server redirected elsewhere; the image was not saved.', http_status: 'The image server returned an error; the image was not saved.', too_large: 'The image is larger than 20 MB; it was not saved.', timeout: 'The image server did not answer in time; the image was not saved.', not_image: 'The server did not send an image; nothing was saved.', network: 'The image could not be downloaded.' },
   readerContextMenuLabel: 'Actions in the message',
   readerMore: 'More',
+  // find in the open message (the bar under the reader's toolbar)
+  find: {
+    open: 'Find in message (Ctrl+F)',
+    label: 'Find in message',
+    placeholder: 'Find in message',
+    clear: 'Clear the search',
+    prev: 'Previous match (Shift+Enter)',
+    next: 'Next match (Enter)',
+    close: 'Close find (Esc)',
+    none: 'No matches',
+    count: (at, n, capped) => `${at} / ${n}${capped ? '+' : ''}`,
+  },
   readerDetailsShow: 'Show details',
   repliedLine: {
     on: 'You replied: ',
@@ -680,7 +696,6 @@ export const en = {
   // the header's quick switch: what is on now, and what one click gives
   readerPaneShort: { none: 'no reading pane', right: 'reading pane on the right', bottom: 'reading pane at the bottom' },
   readerPaneButton: (now, next) => `Layout: ${en.readerPaneShort[now]}. Click for: ${en.readerPaneShort[next]}`,
-  readerSeenFailed: code => `The message could not be marked as read on the server: ${en.syncError(code)}`,
   readerErrors: {
     not_found: 'This message is no longer there (it was deleted or moved in the meantime).',
     gone: 'This message is no longer on the server.',

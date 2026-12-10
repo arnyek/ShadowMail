@@ -59,6 +59,9 @@ export class FakeImapServer {
     this.down = false
     this.rejectLogin = false
     this.modseq = null // a number: CONDSTORE, every mailbox reports it as its HIGHESTMODSEQ (changedSince is not applied)
+    // with modseq: each message keeps its own MODSEQ, raised by every flag change, and a FETCH with changedSince answers
+    // only the messages changed after it, as a real CONDSTORE server does (off by default: the older tests rely on it)
+    this.changedSince = false
     this.loginAttempts = 0
     // server search: { path, text, before, startedAt, endedAt }; options below
     this.searchLog = []
@@ -104,8 +107,15 @@ export class FakeImapServer {
     for (const c of this.clients) if (c.opened === path) c.emit(name, { path, ...payload })
   }
 
+  /** a message's flags changed: its MODSEQ moves past every other (changedSince mode only) */
+  _touch(m) {
+    if (this.changedSince && this.modseq != null) m.modseq = ++this.modseq
+  }
+
   setFlags(path, uid, flags) {
-    this.mailboxes.get(path).messages.get(uid).flags = new Set(flags)
+    const m = this.mailboxes.get(path).messages.get(uid)
+    m.flags = new Set(flags)
+    this._touch(m)
     this._event(path, 'flags', { uid, flags: new Set(flags) })
   }
 
@@ -121,8 +131,10 @@ export class FakeImapServer {
   addMessage(path, m) {
     const mb = this.mailboxes.get(path)
     const uid = mb.nextUid++
+    if (this.changedSince && this.modseq != null) this.modseq++
     mb.messages.set(uid, {
       uid,
+      modseq: this.modseq ?? 0,
       flags: new Set(m.flags || []),
       internalDate: new Date(m.idate ?? m.date),
       size: m.source ? m.source.length : m.body.length,
@@ -290,7 +302,7 @@ class FakeImapClient extends EventEmitter {
     }
   }
 
-  async *fetch(range, query) {
+  async *fetch(range, query, opts = {}) {
     const mb = this.server.mailboxes.get(this.mailbox.path)
     let uids
     if (typeof range === 'string') {
@@ -302,6 +314,7 @@ class FakeImapClient extends EventEmitter {
     } else {
       uids = range
     }
+    if (this.server.changedSince && opts.changedSince != null) uids = uids.filter(u => mb.messages.has(u) && mb.messages.get(u).modseq > Number(opts.changedSince))
     const kind = query.source ? 'source' : query.envelope ? 'meta' : query.headers ? 'headers' : 'flags'
     this.server.fetchLog.push({ path: mb.path, uids: [...uids], kind })
     for (const uid of uids) {
@@ -309,7 +322,8 @@ class FakeImapClient extends EventEmitter {
       if (!m) continue
       if (kind === 'source') {
         const max = query.source.maxLength || m.source.length
-        yield { uid, source: m.source.subarray(0, max) }
+        // size: the message's RFC822.SIZE as stored (a message built from `body` reports the body's length, not the source's)
+        yield { uid, source: m.source.subarray(0, max), ...(query.size ? { size: m.size } : {}) }
       } else if (kind === 'headers') {
         // BODY.PEEK[HEADER.FIELDS (...)]: the named fields of the raw message, byte for byte, and the blank line
         yield { uid, headers: headerFields(m.source, query.headers) }
@@ -358,6 +372,7 @@ class FakeImapClient extends EventEmitter {
       const m = mb.messages.get(u)
       if (!m) continue
       for (const f of flags) m.flags.add(f)
+      this.server._touch(m)
       any = true
     }
     return any
@@ -369,7 +384,9 @@ class FakeImapClient extends EventEmitter {
     this.server.actionLog.push({ op: 'flags-', path: mb.path, uids, flags })
     for (const u of uids) {
       const m = mb.messages.get(u)
-      if (m) for (const f of flags) m.flags.delete(f)
+      if (!m) continue
+      for (const f of flags) m.flags.delete(f)
+      this.server._touch(m)
     }
     return true
   }

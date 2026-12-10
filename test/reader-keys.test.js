@@ -73,3 +73,17 @@ test('frameReaderKey: only a keyDown inside the mail-view: frame, the same keys 
   assert.equal(frameReaderKey(input('ArrowDown'), 'mail-viewer://x'), null)
   assert.equal(frameReaderKey(null, frame), null)
 })
+
+test('frameReaderKey: Ctrl+F (Cmd+F) in the frame opens the find bar; not with Shift or Alt, not outside the frame', () => {
+  const input = (key, mods = {}) => ({ type: 'keyDown', key, control: false, alt: false, meta: false, shift: false, ...mods })
+  const frame = 'mail-view://view/abc'
+  assert.equal(frameReaderKey(input('f', { control: true }), frame), 'find')
+  assert.equal(frameReaderKey(input('F', { control: true }), frame), 'find', 'Caps Lock')
+  assert.equal(frameReaderKey(input('f', { meta: true }), frame), 'find')
+  assert.equal(frameReaderKey(input('f'), frame), null, 'a plain f is the frame\'s')
+  assert.equal(frameReaderKey(input('f', { control: true, shift: true }), frame), null)
+  assert.equal(frameReaderKey(input('f', { control: true, alt: true }), frame), null, 'AltGr is Ctrl+Alt')
+  assert.equal(frameReaderKey({ ...input('f', { control: true }), type: 'keyUp' }, frame), null)
+  assert.equal(frameReaderKey(input('f', { control: true }), 'file:///app/index.html'), null, 'the page handles its own')
+  assert.equal(frameReaderKey(input('f', { control: true }), null), null)
+})
